@@ -4,6 +4,7 @@
 #   B. proxy_daemon: dae 优先, 否则 sing-box, 都没有返回非 0
 #   C. proxy_status: 任一守护进程在跑 → 1, 都没有 → 0
 #   D. handle_proxy: dae 在跑走 dae.sh, 否则走 sing-box.sh
+#   E. toggleApplication: 进程在跑 → killall, 没跑 → 启动 (pgrep -q 非法选项回归)
 #
 # 运行: bash tests/module_test.sh
 
@@ -100,6 +101,40 @@ check "D2 仅 sing-box 在跑 → sing-box.sh" '[[ "$out" == */rofi/scripts/sing
 
 out=$(run_scenario "" "$dispatch")
 check "D3 都没跑 → 回落 sing-box.sh" '[[ "$out" == */rofi/scripts/sing-box.sh ]]'
+
+# ---------------- E: toggleApplication ----------------
+# 根因: procps 的 pgrep 没有 -q (只有 --quiet), 传 -q 直接报错并返回 2,
+# 于是"在跑 → killall"分支永不可达, 点 Picom 关闭时反而又去启动一份。
+run_toggle() {
+    local running=$1
+    MOCK_RUNNING="$running" bash -c '
+        MOCK_RUNNING=${MOCK_RUNNING:-}
+        rofi() { :; }
+        # 复刻真实 pgrep: 未知选项返回 2
+        pgrep() {
+            [[ "${1:-}" == "-x" ]] || return 2
+            case " $MOCK_RUNNING " in *" ${2:-} "*) return 0 ;; esac
+            return 1
+        }
+        killall() { printf "KILL:%s\n" "$1"; }
+        mock_start() { printf "START\n"; }
+        source "$0" >/dev/null 2>&1
+        applicationCmd[picom]=mock_start
+        toggleApplication picom
+    ' "$SCRIPT"
+}
+
+out=$(run_toggle picom)
+check "E1 picom 在跑 → killall" '[[ "$out" == "KILL:picom" ]]'
+
+out=$(run_toggle "")
+check "E2 picom 没跑 → 启动" '[[ "$out" == "START" ]]'
+
+if grep -q 'pgrep[[:space:]]\+-q' "$SCRIPT"; then
+    no "E3 不再使用 pgrep -q (procps 无此选项)"
+else
+    ok "E3 不再使用 pgrep -q (procps 无此选项)"
+fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

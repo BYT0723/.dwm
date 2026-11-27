@@ -18,7 +18,9 @@ confPath["picom"]="$CONFIG_HOME/picom.conf"
 applicationCmd["picom"]="picom --config ${confPath["picom"]} -b"
 
 toggleApplication() {
-    if pgrep -q "$1"; then
+    # pgrep 没有 -q 选项 (procps 只有 --quiet), 传 -q 会报错返回 2,
+    # 使"在跑 → killall"分支不可达, 表现为关闭应用没作用。
+    if pgrep -x "$1" >/dev/null 2>&1; then
         killall "$1"
     else
         ${applicationCmd[$1]}
