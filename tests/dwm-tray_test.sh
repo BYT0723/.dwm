@@ -332,6 +332,12 @@ check "G21 子进程关闭锁 fd 9" 'grep -q "9>&-" "$REPO/dwm-tray.sh"'
 check "G22 flock 单实例守卫" 'grep -q "flock -n 9" "$REPO/dwm-tray.sh"'
 check "G23 trap 清理" 'grep -q "trap tray_cleanup" "$REPO/dwm-tray.sh"'
 check "G24 不靠 kill 切换显隐" '! grep -q "kill.*TRAY_PID.*visible" "$REPO/dwm-tray.sh"'
+# 左键: 回归 —— 首版只推了 menu, 从没设 action/--command, 左键点了没反应
+argv=$(cat "$YAD_LOG_DIR/mail.argv" 2>/dev/null)
+contains "G25 yad 启动参数带 --command" "$argv" "--command"
+contains "G26 左键转发 ST_MAIL 1" "$argv" "$ST_MAIL 1"
+argv=$(cat "$YAD_LOG_DIR/docker.argv" 2>/dev/null)
+contains "G27 docker 左键转发 ST_DOCKER 1" "$argv" "$ST_DOCKER 1"
 
 # ================= H. 生命周期 =================
 echo "H. TERM 退出"

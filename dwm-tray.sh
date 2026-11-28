@@ -56,6 +56,19 @@ declare -A TRAY_COLORS=(
     [docker]="$white $blue $yellow $red"
 )
 
+# 左键动作 = dwm-statuscmd.sh <ST_ID> 1; 用启动参数 --command 而不是运行时
+# action: 启动属性不受 "隐藏时丢弃 icon/action" 的批次规则影响, 也不会因为
+# 第一轮推送被吞而永久失效 (首版漏了这一处, 左键点了没反应)
+declare -A TRAY_ST=(
+    [mail]="$ST_MAIL"
+    [rss]="$ST_RSS"
+    [notify]="$ST_NOTIFY"
+    [proxy]="$ST_PROXY"
+    [screencast]="$ST_SCREENCAST"
+    [mpd]="$ST_MPD"
+    [docker]="$ST_DOCKER"
+)
+
 declare -A TRAY_PID=() TRAY_FD=() TRAY_LAST=()
 
 _tray_cmd="$WORK_DIR/dwm-statuscmd.sh"
@@ -209,6 +222,7 @@ tray_spawn() {
 
     # 子进程关掉锁 fd 9 (否则常驻 yad 会永久占锁) 和本 FIFO 的写端
     DWM_TRAY_KEY=$key "$TRAY_YAD" --notification --listen --no-middle --hidden \
+        --command="\"$_tray_cmd\" ${TRAY_ST[$key]} 1" \
         --text="dwm" <"$fifo" {fd}>&- 9>&- &
     TRAY_PID[$key]=$!
 }

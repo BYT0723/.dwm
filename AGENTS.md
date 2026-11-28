@@ -846,7 +846,7 @@ calendar-lunar|󰃚|Lunar Calendar|
 ### 状态托盘（dwm-tray.sh）
 
 - **`yad` 的 `icon:` 只认图标主题名, 传文件路径会静默退化成 yad 应用图标 (绿色爪印)**: `--image=<path>` 是唯一认路径的入口, 但只在启动时生效; 运行中换色只能走主题名。因此图标渲染进 `~/.local/share/icons/hicolor/32x32/apps/dwm-tray-<hash>.png`, 新增后必须 `gtk-update-icon-cache -f -t` (不刷新则 GTK 索引里没有它 → 显示 image-missing)。回归测试 `tests/dwm-tray_test.sh` A 组。
-- **`visible:true` 与 `icon:` 必须同一次写入**: yad 按读到的一批行应用命令; 分成两次写时 `icon:` 落到下一轮事件循环, 会被丢弃 (实测只有第一批生效, 图标停在爪印)。`tray_send` 因此拼多行 batch 一次写出。刚 spawn 的 yad 还没 dock 完, 首轮推送同样会丢 → `tray_ensure` 重生后让本轮跳过, main 启动后 sleep 0.5。
+- **`visible:true` 与 `icon:` 必须同一次写入**: yad 按读到的一批行应用命令; 分成两次写时 `icon:` 落到下一轮事件循环, 会被丢弃 (实测只有第一批生效, 图标停在爪印)。`tray_send` 因此拼多行 batch 一次写出。刚 spawn 的 yad 还没 dock 完, 首轮推送同样会丢 → `tray_ensure` 重生后让本轮跳过, main 启动后 sleep 0.5。左键动作因此走启动参数 `--command="<dwm-statuscmd.sh> <ST_ID> 1"`, 不用运行时 `action:` (同样的丢弃风险, 且丢了就是"左键完全没反应")。
 - **FIFO 写端必须常开**: 写端关闭 → yad 收 EOF 退出; 无读端的 `printf >fifo` 会阻塞 daemon。用 `exec {fd}<>fifo` (read-write) 常开, 每条消息只写 fd; 重生时先关旧 fd。
 - **TERM 只 cleanup 不 exit 会导致杀不掉旧实例**: 首版 `trap tray_cleanup TERM` 执行完继续跑循环 (还占 flock), `launch restart` 拉起的新实例秒退; 现 `trap 'tray_cleanup; exit 0' TERM INT HUP`。回归 H 组。
 - **中间键默认 quit**: 必须 `--no-middle`, 否则误触少一个图标 (tick 会重生, 但会跳到托盘末尾)。
