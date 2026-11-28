@@ -23,7 +23,7 @@ dwm-status.sh ──sources──► dwm-status-tools.sh ──sources──► 
                                                            utils/vpsbandwidth.sh
                                                            ──requires─► curl, jq (update_proxy_status_daemon: dae lifecycle + sing-box process)
 dwm-statuscmd.sh ──sources──► utils/notify.sh, utils/vpsbandwidth.sh; ──requires──► curl, jq (ST_PROXY 右键读 dae runtime); ──calls──► xdg-open (sing-box Clash UI)
-dwm-tray.sh ──sources──► status-ids.sh, dwm-status-tools.sh, tools/tray-icon.sh; ──requires──► yad (--notification --listen), magick + CaskaydiaCove Nerd Font (fc-match), gtk-update-icon-cache; ──spawns──► 7× yad --notification (FIFO 常开写端)
+dwm-tray.sh ──sources──► status-ids.sh, dwm-status-tools.sh, tools/tray-icon.sh; ──requires──► yad (--notification --listen), magick + CaskaydiaCove Nerd Font (fc-match), gtk-update-icon-cache; ──spawns──► 7× yad --notification --name/--class=dwm-tray-<key> (FIFO 常开写端)
 autostart.sh ──sources──► utils/launch.sh; ──launch check──► dwm-tray.sh (systray 图标)
 tools/theme.sh ──sources──► utils/notify.sh, utils/launch.sh, tools/monitor-brightness.sh
                 ──requires─► xsettingsd, dconf (gsettings), curl (GTK/portal 双通道广播 / auto 日出日落)

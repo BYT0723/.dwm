@@ -33,7 +33,7 @@ TRAY_YAD=${TRAY_YAD:-yad}
 screencast_pid_path=${screencast_pid_path:-/tmp/screencaster_pid}
 
 # 托盘 key 列表; 每个 key 一个独立 WM_CLASS `dwm-tray-<key>`, 显示顺序由
-# dwm config.h 的 tray_order 逐项决定 (class 名即 exec -a 的 argv[0])
+# dwm config.h 的 tray_order 逐项决定 (class 名即 yad 的 --name/--class)
 TRAY_KEYS=(mail rss notify proxy screencast mpd docker)
 declare -A TRAY_GLYPH=(
     [mail]="󰇮"
@@ -222,10 +222,12 @@ tray_spawn() {
     TRAY_FD[$key]=$fd
 
     # 子进程关掉锁 fd 9 (否则常驻 yad 会永久占锁) 和本 FIFO 的写端。
-    # exec -a 让每个图标的 WM_CLASS 变成 dwm-tray-<key>: dwm 按类名在
-    # tray_order 里逐个排名, 而不是让七个图标共用 "Yad" 一个槽。
-    ( DWM_TRAY_KEY=$key exec -a "dwm-tray-$key" "$TRAY_YAD" \
+    # --name/--class 才会写进 WM_CLASS (exec -a 只改 argv[0], GTK 仍报
+    # yad/Yad); dwm 读 res_name, 所以 --name 是必需的, --class 保持一致。
+    # 这样 dwm 按类名在 tray_order 里逐个排名, 而不是共用 "..." 一个槽。
+    ( DWM_TRAY_KEY=$key exec "$TRAY_YAD" \
         --notification --listen --no-middle --hidden \
+        --name="dwm-tray-$key" --class="dwm-tray-$key" \
         --command="\"$_tray_cmd\" ${TRAY_ST[$key]} 1" \
         --text="dwm" <"$fifo" {fd}>&- 9>&- ) &
     TRAY_PID[$key]=$!
