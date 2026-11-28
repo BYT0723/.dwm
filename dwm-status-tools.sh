@@ -92,7 +92,8 @@ update_cpu_daemon() {
         if ((prev_total == 0)); then
             prev_total=$total_time
             prev_idle=$idle_time
-            echo 0 >"$cpu_usage_path"
+            printf '0\n' >"$cpu_usage_path.tmp" &&
+                mv -f "$cpu_usage_path.tmp" "$cpu_usage_path"
 
             sleep $interval
             continue
@@ -111,7 +112,8 @@ update_cpu_daemon() {
         # 计算使用率
         local usage=$(((100 * (delta_total - delta_idle)) / delta_total))
 
-        echo $usage >"$cpu_usage_path"
+        printf '%s\n' "$usage" >"$cpu_usage_path.tmp" &&
+            mv -f "$cpu_usage_path.tmp" "$cpu_usage_path"
 
         sleep $interval
     done
@@ -148,7 +150,8 @@ update_traffic_daemon() {
         read now_rx </sys/class/net/$iface/statistics/rx_bytes
         read now_tx </sys/class/net/$iface/statistics/tx_bytes
 
-        echo "$iface $iftype $ipv4 $((now_rx >= prev_rx ? (now_rx - prev_rx) / interval : 0)) $((now_tx >= prev_tx ? (now_tx - prev_tx) / interval : 0))" >"$network_traffic_path"
+        printf '%s\n' "$iface $iftype $ipv4 $((now_rx >= prev_rx ? (now_rx - prev_rx) / interval : 0)) $((now_tx >= prev_tx ? (now_tx - prev_tx) / interval : 0))" >"$network_traffic_path.tmp" &&
+            mv -f "$network_traffic_path.tmp" "$network_traffic_path"
 
         prev_rx=$now_rx
         prev_tx=$now_tx
@@ -261,13 +264,15 @@ update_mail() {
     done < <(jq -r '.[] | select(.disabled!=true) | .server' "$mail_account_config")
 
     rm -f "$tmpfile"
-    echo "$count" >"$mail_unread_path"
+    printf '%s\n' "$count" >"$mail_unread_path.tmp" &&
+        mv -f "$mail_unread_path.tmp" "$mail_unread_path"
 }
 
 update_rss() {
     [ -z "$(command -v newsboat)" ] && system-notify critical "Tool Not Found" "please install newsboat" && return
 
-    newsboat -x print-unread 2>/dev/null | awk '{print $1}' >"$rss_unread_path"
+    newsboat -x print-unread 2>/dev/null | awk '{print $1}' >"$rss_unread_path.tmp" &&
+        mv -f "$rss_unread_path.tmp" "$rss_unread_path"
 }
 
 # docker 容器状态：stdin 为 `docker ps -a --format '{{.State}}|{{.Status}}|{{.Names}}'`

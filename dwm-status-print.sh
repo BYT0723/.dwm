@@ -208,7 +208,11 @@ print_temperature() {
 }
 
 print_cpu() {
-    read cpu_usage <"$cpu_usage_path"
+    local cpu_usage=0
+
+    # daemon 写缓存已改原子替换; 读端再兜一层, 文件缺失/半行/脏值按 0
+    [ -r "$cpu_usage_path" ] && read cpu_usage <"$cpu_usage_path"
+    [[ $cpu_usage =~ ^[0-9]+$ ]] || cpu_usage=0
     fg=$white
 
     ((cpu_usage >= 80)) && fg="$yellow"
