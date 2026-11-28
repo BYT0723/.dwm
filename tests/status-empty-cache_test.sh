@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# print_mail / print_speed 空缓存回归测试:
-#   A. mail-unread 不存在 → 静默返回, 不得报 read 错误/算术错误
-#   B. mail-unread 是脏值 → 静默返回
+# print_speed / print_cpu 空缓存回归测试 (mail 状态已迁到 dwm-tray.sh,
+# 空/脏缓存行为见 tests/dwm-tray_test.sh 的 B 组):
 #   C. network-traffic-rx 不存在 → print_speed 静默返回
 #   D. network-traffic-rx 只有部分字段 → human_speed 收到空值也输出 0B/s
 #   E. human_speed 空值/非法值 → 0B/s, 无 stderr
@@ -36,30 +35,7 @@ trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
 mkdir -p "$HOME/.local/state/dwm/status"
 
-mail_unread_path="$TMP/missing-mail"
 network_traffic_path="$TMP/missing-net"
-
-echo "== A: 缺 mail 缓存 =="
-err=$(print_mail 2>&1 >/dev/null)
-out=$(print_mail)
-[[ -z $err ]] && ok "no stderr" || no "no stderr ($err)"
-[[ -z $out ]] && ok "empty output" || no "empty output ($out)"
-
-echo "== B: 脏 mail 缓存 =="
-printf '3 4\n' >"$TMP/mail-dirty"
-mail_unread_path="$TMP/mail-dirty"
-err=$(print_mail 2>&1 >/dev/null)
-out=$(print_mail)
-[[ -z $err ]] && ok "dirty value: no stderr" || no "dirty value: no stderr ($err)"
-[[ -z $out ]] && ok "dirty value: empty output" || no "dirty value: empty output ($out)"
-printf '0\n' >"$TMP/mail-zero"
-mail_unread_path="$TMP/mail-zero"
-out=$(print_mail)
-[[ -z $out ]] && ok "0 unread: empty output" || no "0 unread: empty output ($out)"
-printf '3\n' >"$TMP/mail-three"
-mail_unread_path="$TMP/mail-three"
-out=$(print_mail)
-[[ $out == *"${icons[mail]}"* && $out == *"^c$yellow^"* ]] && ok "3 unread: mail icon" || no "3 unread: mail icon ($out)"
 
 echo "== C: 缺网络缓存 =="
 err=$(print_speed 2>&1 >/dev/null)

@@ -14,6 +14,9 @@ source "$(dirname "$0")/status-ids.sh" # ST_* block ids, derived from status-ids
 # weather is the exception, as its colour code alone counts as visible text,
 # hence the [ -n ] guard. A block that dwm's config does not list (volume at
 # the moment) is registered but not drawn.
+#
+# mail / rss / notify / proxy / screencast / mpd / docker 已搬到 XEMBED systray
+# (见 dwm-tray.sh), 这里有意不再输出它们的 id; dwm config 里对应条目空着不画.
 panes() {
     local panes
 
@@ -21,11 +24,6 @@ panes() {
     panes+="${ST_CPU_BYTE}$(print_cpu)"
     panes+="${ST_MEM_BYTE}$(print_mem)"
     panes+="${ST_DISK_BYTE}$(print_disk /)"
-
-    # unread counters: rss / mail / desktop notifications
-    panes+="${ST_RSS_BYTE}$(print_rss)"
-    panes+="${ST_MAIL_BYTE}$(print_mail)"
-    panes+="${ST_NOTIFY_BYTE}$(print_notification)"
 
     # network throughput (tx / rx)
     panes+="${ST_NET_BYTE}^c$white^$(print_speed)"
@@ -37,17 +35,7 @@ panes() {
     local weather_str=$(print_weather)
     [ -n "$weather_str" ] && panes+="${ST_WEATHER_BYTE}^c$blue^$weather_str"
 
-    # docker containers: running / total
-    panes+="${ST_DOCKER_BYTE}$(print_docker)"
-
-    # screen recording in progress
-    panes+="${ST_SCREENCAST_BYTE}$(print_screencast)"
-
-    # proxy daemons
-    panes+="${ST_PROXY_BYTE}$(print_proxy)"
-
-    # audio: mpd play state, output volume
-    panes+="${ST_MPD_BYTE}$(print_mpd)"
+    # audio: output volume (mpd 已搬到 systray, 见 dwm-tray.sh)
     panes+="${ST_VOLUME_BYTE}$(print_volume)"
 
     # power and clock

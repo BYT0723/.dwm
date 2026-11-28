@@ -165,6 +165,13 @@ restart_snixembed() {
     return 0
 }
 
+restart_tray() {
+    # dwm-tray.sh 的图标 PNG 按渲染时的前景色缓存, 颜色来自 xrdb 调色板; 切主题后
+    # 必须重启才能重读 light/dark 配色并重新渲染 (与 snixembed 同一类问题)。
+    [ -f "$WORK_DIR/dwm-tray.sh" ] && launch restart dwm-tray "/bin/bash $WORK_DIR/dwm-tray.sh"
+    return 0
+}
+
 set_kitty_theme() {
     local mode="$1"
     [ -z "$(command -v kitten)" ] && return
@@ -338,6 +345,9 @@ _do_theme_change() {
     restart_snixembed
 
     [ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"
+
+    # xrdb 生效之后才重启托盘, 让它重读 light/dark 调色板并重渲染图标
+    restart_tray
 
     set_dunst_theme "$mode"
 

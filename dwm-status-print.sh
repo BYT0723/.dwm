@@ -4,18 +4,11 @@ icons["cpu"]=""
 icons["temp"]=""
 icons["memory"]=""
 icons["disk"]=""
-icons["mail"]="󰇮"
-icons["mpd"]=""
-icons["notification"]=""
-icons["rss"]=""
-icons["proxy"]="󰖟"
-icons["docker"]=""
 icons["volume"]=""
 icons["volume_off"]=""
 icons["volume_mute"]=""
 icons["traffic_rx"]=""
 icons["traffic_tx"]=""
-icons["screencast"]=""
 
 STACKED_SPLIT="^s^"
 
@@ -235,20 +228,6 @@ print_weather() {
     fi
 }
 
-# Music Player Daemon
-print_mpd() {
-    [ ! -f "$mpd_status_path" ] && return
-
-    IFS='|' read songname state <"$mpd_status_path"
-
-    local fg="$white"
-
-    # mpd play status
-    [[ $state == "playing" ]] && fg="$blue"
-
-    printf "^c$fg^${icons[mpd]}"
-}
-
 human_speed() {
     local bytes=${1:-0}
 
@@ -288,73 +267,6 @@ print_speed() {
     human_speed $rx
 }
 
-print_mail() {
-    local unread
-
-    # 开机/daemon 重启时缓存可能还没落盘: 缺文件或脏值都静默返回, 不要把
-    # read 错误和 (( )) 语法错误刷进 refresh 日志
-    [ -r "$mail_unread_path" ] || return
-    read unread <"$mail_unread_path"
-    [[ $unread =~ ^[0-9]+$ ]] || return
-    ((unread > 0)) && printf "^c$yellow^${icons[mail]}"
-}
-
-print_rss() {
-    read unread <"$rss_unread_path"
-    [ -z "$unread" ] && return
-    (($unread > 0)) && printf "^c$yellow^${icons[rss]}"
-}
-
-print_proxy() {
-    local file=${proxy_state_path:-} dae="" singbox="" key value
-    if [[ -n "$file" && -f "$file" ]]; then
-        while IFS='=' read -r key value; do
-            case "$key" in
-            dae) dae=$value ;;
-            sing-box) singbox=$value ;;
-            esac
-        done <"$file"
-
-        if [[ "$dae" == suspended ]]; then
-            printf "^c$yellow^${icons["proxy"]}"
-        elif [[ "$dae" == running || "$dae" == unknown || "$singbox" == running ]]; then
-            printf "^c$white^${icons["proxy"]}"
-        fi
-        return
-    fi
-
-    # 缓存尚未建立 (daemon 未起) → 保留旧的进程探测行为
-    (pgrep -x sing-box >/dev/null || pgrep -x dae >/dev/null) && printf "^c$white^${icons["proxy"]}"
-}
-
-print_docker() {
-    [ -f "$docker_count_path" ] || return
-    local running total unhealthy restarting
-    read running total unhealthy restarting <"$docker_count_path"
-    [ -n "$running" ] || return
-
-    local fg="$white"
-    if ((unhealthy > 0)); then
-        fg="$red"
-    elif ((restarting > 0)); then
-        fg="$yellow"
-    elif ((running > 0)); then
-        fg="$blue"
-    fi
-    printf "^c$fg^${icons[docker]}  $running"
-    ((unhealthy > 0)) && printf " !%d" "$unhealthy"
-}
-
-print_notification() {
-    local unread
-
-    # dunstctl 走 D-Bus; dunst 卡住时会一直等回复, 而 refresh 是串行循环,
-    # 一个慢 block 就冻结整条状态栏 (与 amixer 同一类问题). 限时并校验输出.
-    unread=$(timeout 1 dunstctl count history 2>/dev/null)
-    [[ $unread =~ ^[0-9]+$ ]] || return
-    ((unread > 0)) && printf "^c$yellow^${icons[notification]}"
-}
-
 # VPS 流量额度: 只读 daemon 写好的缓存, 绝不联网
 print_vps_bandwidth() {
     [ -f "$vpsbandwidth_cache" ] || return
@@ -382,10 +294,3 @@ print_vps_bandwidth() {
     bar_gauge $x $y $w $h "$((100 - pct))" "$fg" v $f
 }
 
-print_screencast() {
-    local pid_f="/tmp/screencaster_pid"
-    local pid
-    [ ! -f "$pid_f" ] && return
-    read -r pid </tmp/screencaster_pid 2>/dev/null || return
-    kill -0 "$pid" 2>/dev/null && printf "^c$red^${icons[screencast]}"
-}

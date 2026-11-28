@@ -23,11 +23,13 @@ dwm-status.sh ──sources──► dwm-status-tools.sh ──sources──► 
                                                            utils/vpsbandwidth.sh
                                                            ──requires─► curl, jq (update_proxy_status_daemon: dae lifecycle + sing-box process)
 dwm-statuscmd.sh ──sources──► utils/notify.sh, utils/vpsbandwidth.sh; ──requires──► curl, jq (ST_PROXY 右键读 dae runtime); ──calls──► xdg-open (sing-box Clash UI)
-autostart.sh ──sources──► utils/launch.sh
+dwm-tray.sh ──sources──► status-ids.sh, dwm-status-tools.sh, tools/tray-icon.sh; ──requires──► yad (--notification --listen), magick + CaskaydiaCove Nerd Font (fc-match), gtk-update-icon-cache; ──spawns──► 7× yad --notification (FIFO 常开写端)
+autostart.sh ──sources──► utils/launch.sh; ──launch check──► dwm-tray.sh (systray 图标)
 tools/theme.sh ──sources──► utils/notify.sh, utils/launch.sh, tools/monitor-brightness.sh
                 ──requires─► xsettingsd, dconf (gsettings), curl (GTK/portal 双通道广播 / auto 日出日落)
                 ──calls──► tools/wallpaper.sh --theme <mode> (后台, 主题翻转跟随换壁纸)
                 ──calls──► utils/launch.sh launch restart snixembed (切主题重启 snixembed 重绘托盘图标, 见 restart_snixembed)
+                ──calls──► launch restart dwm-tray (xrdb 生效后重启状态托盘重读调色板, 见 restart_tray)
 tools/monitor-brightness.sh ──sources──► 无外部脚本; ──sourced by── tools/theme.sh
 utils/launch.sh ──sourced by── autostart.sh, tools/theme.sh; ──requires─► flock (/tmp/dwm-status/autostart-launch-<name>.{pid,lock})
 
@@ -85,14 +87,37 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | ----------- | --------------------------------------------------------------- |
 | `bar_gauge()` | print_battery, print_vps_bandwidth — 状态栏通用进度条: 外框(+可选端子) + 黑色内底 + 按比例填充, 外框/填充统一按传入 `fg` 上色, 末尾 `^d^` 复位色 + `^fN^` 前移留白; 参数 `<x> <y> <w> <h> <pct> <fg> <h\|v> <advance> [nub_w]` (h 从右往左 / v 从下往上; pct 钳制 0~100, 非零比例至少 1px, 0% 不填充) |
 | `print_battery()` | dwm-status.sh panes() — acpi 读状态/电量 → 配色 (放电 <20% 红, 充电绿) → `bar_gauge 8 11 18 10 ... h 32 2` (端子宽 2) |
-| `print_proxy()` | dwm-status.sh panes() — 读 `/tmp/dwm-status/proxy-state` (`dae=suspended` 黄色; 否则 `dae=running|unknown` 或 `sing-box=running` 白色; 缓存确认都没运行 → 空); 文件不存在时回退旧行为 (`pgrep -x sing-box` 或 `pgrep -x dae` → 白色)。**不联网** (API 请求全在 `update_proxy_status_daemon`) |
+
+> mail/rss/notify/proxy/screencast/mpd/docker 的块已搬到 systray, 对应 `print_*` 删除; 状态语义见 `dwm-tray.sh`。
 | `print_vps_bandwidth()` | dwm-status.sh panes() — 只读 `/tmp/dwm-status/vps-bandwidth` (`used\|limit\|percent\|ts\|stale`), 输出两行 `usage:193G` / `limit:500G` + 右侧 10×24 竖条 (余量 `100-percent`, `bar_gauge 0 4 10 24 ... v 20`, 耗尽/超额钳制为空); 配色仍按已用: ≥80% 黄 / ≥90% 红 / `stale=1` 行尾 `!`; 无缓存不输出 (block 被 dwm 丢弃)。**不联网**: 请求全在 `update_vps_bandwidth` daemon 侧 |
+
+### dwm-tray.sh（systray daemon, `DWM_TRAY_NO_DAEMON=1` 测试缝）
+
+| 函数 | 调用者 / 说明 |
+| ---- | ------------- |
+| `tray_state_<key>()` | mail/rss/notify/proxy/screencast/mpd/docker — 只填 `_tv`(0/1) / `_tc`(颜色) / `_tt`(tooltip) / `_tm`(菜单); 数据源全部是 dwm-status daemon 已写好的缓存, **不联网** (dunstctl 仍 `timeout 1`) |
+| `tray_state()` | tray_tick — 按 key 分派到上面的回调, 先重置四个全局 |
+| `tray_icon()` | 见 tools/tray-icon.sh — 返回图标名 |
+| `tray_spawn()` | main / tray_ensure — `mkfifo` + `exec {fd}<>fifo` 常开写端, 起 `yad --notification --listen --no-middle --hidden`, 子进程 `{fd}>&- 9>&-` |
+| `tray_ensure()` | tray_tick — 子进程死了就重生并让本轮跳过 (新 yad 还没 dock 完) |
+| `tray_send()` | tray_tick — 一次写入一批命令 (`printf '%s\n' "$batch" >&fd`); 分多次写会让 `icon:` 落到下一轮事件循环而被丢弃 |
+| `tray_tick()` | main 每 `TRAY_INTERVAL`(1s) — 状态变化才推 `visible/icon/tooltip/menu`; 隐藏只推 `visible:false` |
+| `tray_prewarm()` | main 启动 — 把每个图标可能用到的颜色全部渲染好并刷新 hicolor 缓存, 再 spawn yad (运行中新增图标会让正在 dock 的 GTK 拿不到图) |
+| `tray_cleanup()` | trap EXIT / TERM — 杀 7 个 yad + 关写端 + 删 FIFO; TERM/HUP 用 `tray_cleanup; exit 0` (只 cleanup 不 exit 会让 `launch restart` 杀不掉旧实例) |
+| `_tray_esc()` | mpd tooltip — 转义 `& < >` (yad tooltip 走 Pango markup) |
+| `main()` | 顶层 (`DWM_TRAY_NO_DAEMON=1` 时跳过) — flock 单实例 → prewarm → spawn → 0.5s 等 dock → tick 循环 |
+
+### tools/tray-icon.sh
+
+| 函数 | 调用者 / 说明 |
+| ---- | ------------- |
+| `tray_icon()` | dwm-tray.sh (tick / prewarm) — Nerd Font 字形 + 颜色 → `~/.local/share/icons/hicolor/32x32/apps/dwm-tray-<hash>.png`, 返回图标名; 新文件后 `gtk-update-icon-cache -f -t`; 缓存键含 glyph/颜色/字号/画布/字体路径; 缺字体或 magick 失败返回 1 |
 
 ### dwm-status-tools.sh（daemon）
 
 | 函数 | 调用者 |
 | ---- | ------ |
-| `update_proxy_status_daemon()` | dwm-status.sh launch_daemon (`update_proxy_status_daemon &`) — 每 2s 原子写 `proxy-state`: dae 进程存在 → `GET $DAE_API/api/v1/runtime` 取 `lifecycle.state` (running/suspended, 读不到写 unknown), 不存在则不写; sing-box 进程存在 → `sing-box=running`。两个都没有时写空文件 (供 print_proxy 区分“确认未运行”与“daemon 未启动”)。`DAE_API`/`DAE_API_SECRET` 可覆盖默认 `http://127.0.0.1:9527` |
+| `update_proxy_status_daemon()` | dwm-status.sh launch_daemon (`update_proxy_status_daemon &`) — 每 2s 原子写 `proxy-state`: dae 进程存在 → `GET $DAE_API/api/v1/runtime` 取 `lifecycle.state` (running/suspended, 读不到写 unknown), 不存在则不写; sing-box 进程存在 → `sing-box=running`。两个都没有时写空文件 (供 tray_state proxy 区分“确认未运行”与“daemon 未启动”)。`DAE_API`/`DAE_API_SECRET` 可覆盖默认 `http://127.0.0.1:9527` |
 
 ### dwm-statuscmd.sh
 
@@ -647,6 +672,7 @@ DWM 启动
     → bash wallpaper.sh &
     → bash steam-workshop-auto.sh 431960 &  # 工坊壁纸开机异步自动更新 (一次性, 只通知)
     → bash dwm-status.sh &                  # 状态栏
+    → launch check dwm-tray                 # 状态托盘 (7 个 yad 图标, 读同样的缓存)
     → bash screen.sh &                      # 空闲锁屏链路 (xss-lock + 音频抑制, 有声不锁不灭)
     → bash brightness.sh &
     → bash tools/theme.sh auto &           # 自动主题切换 (auto=false 时立即退出)
@@ -658,8 +684,9 @@ DWM 启动
 dwm-status.sh
   → source dwm-status-tools.sh, status-ids.sh
     → source utils/weather.sh, utils/notify.sh
-  → panes() 拼接 ${ST_*_BYTE} + print_* 输出
-    (顺序/分组/圆角归 dwm config.h 的 bar_left/bar_right; 空 block 只留
+  → panes() 拼接 ${ST_*_BYTE} + print_* 输出 (只剩文字/图形块)
+    (mail/rss/notify/proxy/screencast/mpd/docker 由 dwm-tray.sh 画在 systray;
+     顺序/分组/圆角归 dwm config.h 的 bar_left/bar_right; 空 block 只留
      id 字节, 由 dwm 的 bar_blocks 丢弃)
   → launch_daemon(update_*_daemon)
     ├─ interval_update_daemon -i $(vpsbandwidth_interval) update_vps_bandwidth
@@ -671,7 +698,7 @@ dwm-status.sh
     └─ update_proxy_status_daemon (2s)
        → dae: GET /api/v1/runtime → dae=running|suspended|unknown
        → sing-box: pgrep → sing-box=running
-       → 原子写 /tmp/dwm-status/proxy-state; print_proxy 读缓存 (suspended 黄 / 其余白)
+       → 原子写 /tmp/dwm-status/proxy-state; tray_state proxy 读缓存 (suspended 黄 / 其余白)
   → xsetroot -name "$status"
 
 dwm-statuscmd.sh (状态栏点击)
@@ -811,10 +838,22 @@ calendar-lunar|󰃚|Lunar Calendar|
 ### 状态栏（dwm-status*）
 
 - **音频服务卡死会拖停整条状态栏, 已加超时兜底**: `print_volume` 调 `amixer get Master`, 本机 ALSA default 是 pipewire-pulse 插件 (`amixer info` → `Card default 'pulse'`)。USB DAC (Fosi DS2) 卡在控制传输 (`dmesg` 的 `err -110`, wireplumber 停在 `usb_start_wait_urb` D 态) 时 pipewire-pulse 不响应, 单次 amixer 要阻塞 ~30s; 而 `launch_refresh` 是串行 `panes(); sleep 1`, 一个慢 block 让状态栏每 ~31s 才刷新一次 (表现为“数据没有更新”, 期间各 daemon 仍在正常写缓存)。现给 amixer 加 `timeout 1` + 空值 guard (无 Master 时不再对空串做 `-eq`)。回归测试 `tests/status-volume-hang_test.sh` (场景 C/D 旧代码 FAIL)
-- **status writer 不再注入 pill 底色 (`^b`)**: `panes()` 原用 `new_pane()` 给每个 pane 组首 block 加 `^b$black^`, 理由是"让 pane 颜色跟随 xrdb 主题"。但 dwm 的 `SchemeStatus` bg = `col_black`, `loadxrdb()` 已用 `strncpy` **原地覆盖**为 xrdb 的 `dwm.col_black` (dwm.c), 且 SIGHUP restart 时 `autostart.sh` 会跑 `dwm-status.sh reboot` 让 writer 重读同一份 xrdb —— 两边同源同值, `^b` 纯属重复写入。现 `new_pane` 已删除, `panes()` 直接拼接 `${ST_*_BYTE}<text>` 且每块独占一行、按语义分组注释 (系统负载/未读/网络/天气/容器/录屏/代理/音频/电源时钟), 行序与 dwm 绘制顺序无关, 纯为阅读; 空 block 只留 id 字节, 由 dwm 的 `bar_blocks` 丢弃 (无可见文本)。绘制顺序/分组/圆角全由 dwm `config.h` 决定, 注册了但 config 未列的块 (如当前 volume) 直接不绘制。**注意** writer 侧若给空 block 加颜色码 (如 `^c...^`) 会使其"有可见文本"而不被丢弃, 故 `weather` 仍保留 `[ -n ]` 判断。回归测试 `tests/status-panes_test.sh`
+- **status writer 不再注入 pill 底色 (`^b`)**: `panes()` 原用 `new_pane()` 给每个 pane 组首 block 加 `^b$black^`, 理由是"让 pane 颜色跟随 xrdb 主题"。但 dwm 的 `SchemeStatus` bg = `col_black`, `loadxrdb()` 已用 `strncpy` **原地覆盖**为 xrdb 的 `dwm.col_black` (dwm.c), 且 SIGHUP restart 时 `autostart.sh` 会跑 `dwm-status.sh reboot` 让 writer 重读同一份 xrdb —— 两边同源同值, `^b` 纯属重复写入。现 `new_pane` 已删除, `panes()` 直接拼接 `${ST_*_BYTE}<text>` 且每块独占一行、按语义分组注释 (系统负载/网络/天气/音量/电源时钟; 未读/容器/录屏/代理/mpd 已搬到 systray), 行序与 dwm 绘制顺序无关, 纯为阅读; 空 block 只留 id 字节, 由 dwm 的 `bar_blocks` 丢弃 (无可见文本)。绘制顺序/分组/圆角全由 dwm `config.h` 决定, 注册了但 config 未列的块 (如当前 volume) 直接不绘制。**注意** writer 侧若给空 block 加颜色码 (如 `^c...^`) 会使其"有可见文本"而不被丢弃, 故 `weather` 仍保留 `[ -n ]` 判断。回归测试 `tests/status-panes_test.sh`
 - **热重启会固定重跑一次 interval 任务已修复 (VPS 流量/天气被限流)**: `interval_update_daemon` 原用内存变量 `last_slot` 记调度状态, 新进程从 -1 起算, 于是 dwm 每次 SIGHUP 重启 (`autostart.sh` → `dwm-status.sh reboot` → `reboot_daemon` 重建全部 daemon) 都会立刻再跑一次 `update_vps_bandwidth` (两步 HTTP) / `update_weather`; 频繁切主题/重启 dwm 就成了对厂商 API 的固定多发请求, 会触发限流甚至封控。现把上次执行时间落盘到 `$DWM_STATUS_INTERVAL_DIR/interval-<task>.last` (默认 `/tmp/dwm-status`, 测试可覆盖), 启动时读取并在「距上次不足 interval」时跳过; 时间戳在执行前写入 (执行中重启也不重发), 冷启动 (`/tmp` 已清空)、状态损坏或时间戳在未来 (时钟回退) 均 fail-open 立即执行一次。回归测试 `tests/status-interval-daemon_test.sh` (旧代码 B/C 组 FAIL)
 - `tools/calendar.sh:3` source 路径已修复为 `$(dirname "$0")/../utils/notify.sh`
 - **电池条没按比例绘制已修复**: 原填充宽 `inside_w * ((percent + 50) / 100)` 把四舍五入写进了整除 —— 外层 `(percent+50)/100` 只有 0 或 1, 表现为 <50% 全空、≥50% 直接跳到近满格; 且外框颜色靠上一 block 的 `^c` 漏色决定。现电池/额度条合并为 `bar_gauge`, 填充按 `inner * pct / 100`, 非零比例至少留 1px (低电量仍可见), 外框与填充统一按 fg 上色。回归测试 `tests/status-bar-gauge_test.sh` (几何/端子/方向/边界/调用方静态守卫)
+
+### 状态托盘（dwm-tray.sh）
+
+- **`yad` 的 `icon:` 只认图标主题名, 传文件路径会静默退化成 yad 应用图标 (绿色爪印)**: `--image=<path>` 是唯一认路径的入口, 但只在启动时生效; 运行中换色只能走主题名。因此图标渲染进 `~/.local/share/icons/hicolor/32x32/apps/dwm-tray-<hash>.png`, 新增后必须 `gtk-update-icon-cache -f -t` (不刷新则 GTK 索引里没有它 → 显示 image-missing)。回归测试 `tests/dwm-tray_test.sh` A 组。
+- **`visible:true` 与 `icon:` 必须同一次写入**: yad 按读到的一批行应用命令; 分成两次写时 `icon:` 落到下一轮事件循环, 会被丢弃 (实测只有第一批生效, 图标停在爪印)。`tray_send` 因此拼多行 batch 一次写出。刚 spawn 的 yad 还没 dock 完, 首轮推送同样会丢 → `tray_ensure` 重生后让本轮跳过, main 启动后 sleep 0.5。
+- **FIFO 写端必须常开**: 写端关闭 → yad 收 EOF 退出; 无读端的 `printf >fifo` 会阻塞 daemon。用 `exec {fd}<>fifo` (read-write) 常开, 每条消息只写 fd; 重生时先关旧 fd。
+- **TERM 只 cleanup 不 exit 会导致杀不掉旧实例**: 首版 `trap tray_cleanup TERM` 执行完继续跑循环 (还占 flock), `launch restart` 拉起的新实例秒退; 现 `trap 'tray_cleanup; exit 0' TERM INT HUP`。回归 H 组。
+- **中间键默认 quit**: 必须 `--no-middle`, 否则误触少一个图标 (tick 会重生, 但会跳到托盘末尾)。
+- **主题切换要重启**: 图标 PNG 按渲染时的前景色缓存, 颜色来自 xrdb; `tools/theme.sh _do_theme_change` 在 `xrdb -merge` 之后 `launch restart dwm-tray` (与 snixembed 同级)。
+- **图标显示 16px (已知视觉差异)**: GtkStatusIcon 对主题图标用 tray 的 `_NET_SYSTEM_TRAY_ICON_SIZE` (dwm 未设置 → GTK 默认 16), yad 的 `--icon-size` 对主题图标无效; snixembed 自绘 pixbuf 所以是 23。要统一得改 dwm (设置该 property) 或回到 `--image`+重生换色, 本版接受 16px。
+- **内存**: 每个 yad ≈ PSS 22-23MB (RSS 74MB), 7 个 ≈ +155MB。
+- **托盘顺序**: 7 个图标 WM_CLASS 都是 `Yad`, dwm 按 `tray_order` 的 `"..."` 槽插入、同 rank 按出现顺序 → 图标常驻、只用 `visible:` 切显隐才能保持顺序稳定。yad 会留一个 10×10 顶层窗口, dwm 不纳入 client list, 无可见副作用。
 
 ### VPS 流量额度（VPSBandwidth）
 

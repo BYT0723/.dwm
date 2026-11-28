@@ -8,6 +8,8 @@
 #   C. battery 的 ^r/^f/^d 图形码原样透传
 #   D. 静态守卫: 不再出现 new_pane / ^b$black^ 注入, 且每个 block 独占一行
 #      (绘制顺序由 dwm config.h 决定, 注册顺序只服务于阅读)
+#   E. 已搬到 systray 的 7 个块 (rss/mail/notify/docker/screencast/proxy/mpd)
+#      不再由 panes() 输出, 也不再调用对应 print_*
 #
 # A/B 按 block 集合比对而非拼接顺序: 顺序不属于契约, 无害重排不应误报。
 #
@@ -53,13 +55,6 @@ set_all() {
     print_cpu() { printf 'C'; }
     print_mem() { printf 'M'; }
     print_disk() { printf 'D'; }
-    print_rss() { printf 'R'; }
-    print_mail() { printf 'L'; }
-    print_notification() { printf 'N'; }
-    print_screencast() { printf 'T'; }
-    print_docker() { printf 'K'; }
-    print_proxy() { printf 'X'; }
-    print_mpd() { printf 'P'; }
     print_volume() { printf 'V'; }
     print_battery() { printf 'A'; }
     print_date() { printf 'Z'; }
@@ -72,13 +67,10 @@ out=$(panes)
 
 expect=(
     "${ST_CPU_BYTE}C" "${ST_MEM_BYTE}M" "${ST_DISK_BYTE}D"
-    "${ST_RSS_BYTE}R" "${ST_MAIL_BYTE}L" "${ST_NOTIFY_BYTE}N"
     "${ST_NET_BYTE}^cWHITE^S"
     "${ST_VPSBANDWIDTH_BYTE}Q"
     "${ST_WEATHER_BYTE}^cBLUE^W"
-    "${ST_DOCKER_BYTE}K"
-    "${ST_SCREENCAST_BYTE}T" "${ST_PROXY_BYTE}X"
-    "${ST_MPD_BYTE}P" "${ST_VOLUME_BYTE}V"
+    "${ST_VOLUME_BYTE}V"
     "${ST_BATTERY_BYTE}A"
     "${ST_DATE_BYTE}^cCYAN^Z"
 )
@@ -91,21 +83,13 @@ assert_blocks "$out" "${expect[@]}" && ok "blocks match" || {
 
 echo "== B: 空 block 只留 id 字节 =="
 print_weather() { :; }
-print_rss() { :; }
-print_mail() { :; }
-print_notification() { :; }
-print_screencast() { :; }
-print_docker() { :; }
 out=$(panes)
 
 expect=(
     "${ST_CPU_BYTE}C" "${ST_MEM_BYTE}M" "${ST_DISK_BYTE}D"
-    "${ST_RSS_BYTE}" "${ST_MAIL_BYTE}" "${ST_NOTIFY_BYTE}"
     "${ST_NET_BYTE}^cWHITE^S"
     "${ST_VPSBANDWIDTH_BYTE}Q"
-    "${ST_DOCKER_BYTE}"
-    "${ST_SCREENCAST_BYTE}" "${ST_PROXY_BYTE}X"
-    "${ST_MPD_BYTE}P" "${ST_VOLUME_BYTE}V"
+    "${ST_VOLUME_BYTE}V"
     "${ST_BATTERY_BYTE}A"
     "${ST_DATE_BYTE}^cCYAN^Z"
 )
@@ -126,6 +110,16 @@ grep -q 'new_pane' "$SCRIPT" && no "new_pane removed" || ok "new_pane removed"
 grep -qF '^b$black^' "$SCRIPT" && no "no ^b injection" || ok "no ^b injection"
 batch=$(awk '/^panes\(\)/,/^}/' "$SCRIPT" | grep -c 'panes+=.*ST_[A-Z0-9_]*_BYTE.*ST_[A-Z0-9_]*_BYTE')
 ((batch == 0)) && ok "one block per registration line" || no "one block per registration line"
+
+echo "== E: 迁到 systray 的块不再由 panes() 输出 =="
+set_all
+out=$(panes)
+for id in ST_RSS ST_MAIL ST_NOTIFY ST_DOCKER ST_SCREENCAST ST_PROXY ST_MPD; do
+    [[ $out != *"${!id}"* ]] && ok "$id not emitted" || no "$id not emitted"
+done
+body=$(awk '/^panes\(\)/,/^}/' "$SCRIPT")
+[[ $body != *"print_mail"* && $body != *"print_mpd"* && $body != *"print_docker"* ]] &&
+    ok "no print_* calls for moved blocks" || no "no print_* calls for moved blocks"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 exit $((fail > 0))

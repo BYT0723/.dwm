@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# docker 状态块回归测试：汇总函数 + print_docker 颜色 + daemon 写缓存
+# docker 状态回归测试：汇总函数 + daemon 写缓存
+# (图标已迁到 systray, 配色/计数见 tests/dwm-tray_test.sh F 组)
 # 运行: bash tests/docker-status_test.sh
 fail=0
 check() { # desc cond
@@ -36,24 +37,8 @@ check "汇总 2 4 1 1" '[ "$out" == "2 4 1 1" ]'
 out=$(docker_summarize </dev/null)
 check "空列表 0 0 0 0" '[ "$out" == "0 0 0 0" ]'
 
-# --- print_docker ---
-check "无缓存文件空输出" '[ -z "$(print_docker)" ]'
-
-echo "0 0 0 0" >"$docker_count_path"
-out=$(print_docker)
-check "idle 白色显示 0" '[ "$out" == "^cW^  0" ]'
-
-echo "2 2 0 0" >"$docker_count_path"
-out=$(print_docker)
-check "运行中蓝色" '[ "$out" == "^cB^  2" ]'
-
-echo "2 3 0 1" >"$docker_count_path"
-out=$(print_docker)
-check "restarting 黄色" '[ "$out" == "^cY^  2" ]'
-
-echo "2 3 1 0" >"$docker_count_path"
-out=$(print_docker)
-check "unhealthy 红色+感叹数" '[ "$out" == "^cR^  2 !1" ]'
+# --- bar 侧已移除 ---
+check "print_docker 已从状态栏移除" '! grep -q "print_docker" "$REPO/dwm-status-print.sh" && ! grep -q "print_docker" "$REPO/dwm-status.sh"'
 
 # --- update_docker_daemon（mock docker/pgrep，真实跑两轮） ---
 docker() {
@@ -87,7 +72,7 @@ sleep 1.5
 kill $dp 2>/dev/null
 wait $dp 2>/dev/null
 check "daemon 停则无 count" '[ ! -f "$docker_count_path" ]'
-check "停则 print 空" '[ -z "$(print_docker)" ]'
+check "停则不产出状态栏块" '! grep -q "print_docker" "$REPO/dwm-status.sh"'
 
 rm -rf "$TMPD"
 exit $fail

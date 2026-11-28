@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# dae 状态块回归测试:
-#   A. print_proxy 读 daemon 缓存: dae running/unknown 白色, suspended 黄色,
-#      sing-box 运行白色; 缓存确认都没运行 → 空输出
-#   B. 无缓存时保留旧行为 (pgrep sing-box/dae 任一存在 → 白色 icon)
+# dae 状态块回归测试 (图标已迁到 systray, 状态函数为 tray_state proxy):
+#   A. tray_state proxy 读 daemon 缓存: dae running/unknown 白色, suspended 黄色,
+#      sing-box 运行白色; 缓存确认都没运行 → 隐藏
+#   B. 无缓存时保留旧行为 (pgrep sing-box/dae 任一存在 → 白色可见)
 #   C. update_proxy_status_daemon: dae 写 lifecycle.state; sing-box 写 running;
 #      进程消失时不写对应行; API 读不到但 dae 存在写 unknown
 #   D. 静态守卫: dwm-status.sh 启动 update_proxy_status_daemon
 #
-# 背景: dae suspend 后进程仍在但不再代理, 旧 print_proxy 只看 pgrep 无法区分。
+# 背景: dae suspend 后进程仍在但不再代理, 只看 pgrep 无法区分。
 # 运行: bash tests/status-proxy-state_test.sh
 
 set -u
@@ -21,7 +21,9 @@ printf '#!/bin/sh\n' >"$TMPBIN/xrdb"
 chmod +x "$TMPBIN/xrdb"
 PATH="$TMPBIN:$PATH"
 
-source "$REPO/dwm-status-tools.sh"
+export DWM_TRAY_NO_DAEMON=1
+export TRAY_CACHE_DIR="$TMPD/cache" TRAY_FIFO_DIR="$TMPD/fifo" TRAY_LOCK="$TMPD/lock"
+source "$REPO/dwm-tray.sh"
 
 white=W yellow=Y
 proxy_state_path="$TMPD/proxy-state"
@@ -54,34 +56,41 @@ curl() {
     printf '%s\n' "$MOCK_CURL_BODY"
 }
 
-# ---------------- A/B: print_proxy ----------------
+# ---------------- A/B: tray_state proxy ----------------
 
 printf 'dae=running\n' >"$proxy_state_path"
-check "A1 dae running → 白色 icon" '[[ $(print_proxy) == "^cW^${icons[proxy]}" ]]'
+tray_state proxy
+check "A1 dae running → 白色可见" '[[ $_tv == 1 && $_tc == "$white" ]]'
 
 printf 'dae=suspended\n' >"$proxy_state_path"
-check "A2 dae suspended → 黄色 icon" '[[ $(print_proxy) == "^cY^${icons[proxy]}" ]]'
+tray_state proxy
+check "A2 dae suspended → 黄色" '[[ $_tv == 1 && $_tc == "$yellow" ]]'
 
 printf 'dae=unknown\n' >"$proxy_state_path"
-check "A3 dae unknown → 白色 icon" '[[ $(print_proxy) == "^cW^${icons[proxy]}" ]]'
+tray_state proxy
+check "A3 dae unknown → 白色" '[[ $_tv == 1 && $_tc == "$white" ]]'
 
 printf 'sing-box=running\n' >"$proxy_state_path"
-check "A4 sing-box running → 白色 icon" '[[ $(print_proxy) == "^cW^${icons[proxy]}" ]]'
+tray_state proxy
+check "A4 sing-box running → 白色" '[[ $_tv == 1 && $_tc == "$white" ]]'
 
 printf 'dae=suspended\nsing-box=running\n' >"$proxy_state_path"
-check "A5 dae suspended 优先于 sing-box → 黄色" '[[ $(print_proxy) == "^cY^${icons[proxy]}" ]]'
+tray_state proxy
+check "A5 dae suspended 优先于 sing-box → 黄色" '[[ $_tc == "$yellow" ]]'
 
 : >"$proxy_state_path"
 MOCK_DAE_RUNNING=0 MOCK_SINGBOX_RUNNING=0
-check "A6 缓存确认都没运行 → 空输出 (不回退 pgrep)" '[[ -z $(print_proxy) ]]'
+tray_state proxy
+check "A6 缓存确认都没运行 → 隐藏 (不回退 pgrep)" '[[ $_tv == 0 ]]'
 
 rm -f "$proxy_state_path"
 MOCK_DAE_RUNNING=0 MOCK_SINGBOX_RUNNING=1
-check "B1 无缓存且 dae 在跑 → 白色 icon (旧行为)" \
-    '[[ $(print_proxy) == "^cW^${icons[proxy]}" ]]'
+tray_state proxy
+check "B1 无缓存且 dae 在跑 → 白色可见 (旧行为)" '[[ $_tv == 1 && $_tc == "$white" ]]'
 
 MOCK_DAE_RUNNING=1 MOCK_SINGBOX_RUNNING=1
-check "B2 无缓存且都没跑 → 空输出" '[[ -z $(print_proxy) ]]'
+tray_state proxy
+check "B2 无缓存且都没跑 → 隐藏" '[[ $_tv == 0 ]]'
 
 # ---------------- C: update_proxy_status_daemon ----------------
 
