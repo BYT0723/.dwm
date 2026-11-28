@@ -853,7 +853,7 @@ calendar-lunar|󰃚|Lunar Calendar|
 - **主题切换要重启**: 图标 PNG 按渲染时的前景色缓存, 颜色来自 xrdb; `tools/theme.sh _do_theme_change` 在 `xrdb -merge` 之后 `launch restart dwm-tray` (与 snixembed 同级)。
 - **图标显示 16px (已知视觉差异)**: GtkStatusIcon 对主题图标用 tray 的 `_NET_SYSTEM_TRAY_ICON_SIZE` (dwm 未设置 → GTK 默认 16), yad 的 `--icon-size` 对主题图标无效; snixembed 自绘 pixbuf 所以是 23。要统一得改 dwm (设置该 property) 或回到 `--image`+重生换色, 本版接受 16px。
 - **内存**: 每个 yad ≈ PSS 22-23MB (RSS 74MB), 7 个 ≈ +155MB。
-- **托盘顺序**: 7 个图标 WM_CLASS 都是 `Yad`, dwm 按 `tray_order` 的 `"..."` 槽插入、同 rank 按出现顺序 → 图标常驻、只用 `visible:` 切显隐才能保持顺序稳定。yad 会留一个 10×10 顶层窗口, dwm 不纳入 client list, 无可见副作用。
+- **托盘顺序**: 每个图标由 `exec -a dwm-tray-<key>` 拿到独立 WM_CLASS (`dwm-tray-mail`、`dwm-tray-docker` 等), dwm 按类名在 `tray_order` 里逐项排名 → 显示顺序只由 dwm 的 `config.h` 决定, 不再受 spawn 先后影响; 图标仍常驻、用 `visible:` 切显隐 (避免重生)。yad 会留一个 10×10 顶层窗口, dwm 不纳入 client list, 无可见副作用。
 
 ### VPS 流量额度（VPSBandwidth）
 

@@ -338,6 +338,9 @@ contains "G25 yad 启动参数带 --command" "$argv" "--command"
 contains "G26 左键转发 ST_MAIL 1" "$argv" "$ST_MAIL 1"
 argv=$(cat "$YAD_LOG_DIR/docker.argv" 2>/dev/null)
 contains "G27 docker 左键转发 ST_DOCKER 1" "$argv" "$ST_DOCKER 1"
+# 每个图标独立 WM_CLASS, dwm 的 tray_order 才能逐个排名
+check "G28 每个 key 独立 WM_CLASS (exec -a dwm-tray-<key>)" \
+    'grep -Fq -- "exec -a \"dwm-tray-\$key\"" "$REPO/dwm-tray.sh"'
 
 # ================= H. 生命周期 =================
 echo "H. TERM 退出"

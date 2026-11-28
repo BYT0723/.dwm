@@ -32,7 +32,8 @@ TRAY_INTERVAL=${TRAY_INTERVAL:-1}
 TRAY_YAD=${TRAY_YAD:-yad}
 screencast_pid_path=${screencast_pid_path:-/tmp/screencaster_pid}
 
-# 托盘里的出现顺序 (同 rank 内按 spawn 顺序)
+# 托盘 key 列表; 每个 key 一个独立 WM_CLASS `dwm-tray-<key>`, 显示顺序由
+# dwm config.h 的 tray_order 逐项决定 (class 名即 exec -a 的 argv[0])
 TRAY_KEYS=(mail rss notify proxy screencast mpd docker)
 declare -A TRAY_GLYPH=(
     [mail]="󰇮"
@@ -220,10 +221,13 @@ tray_spawn() {
     exec {fd}<>"$fifo" || return 1
     TRAY_FD[$key]=$fd
 
-    # 子进程关掉锁 fd 9 (否则常驻 yad 会永久占锁) 和本 FIFO 的写端
-    DWM_TRAY_KEY=$key "$TRAY_YAD" --notification --listen --no-middle --hidden \
+    # 子进程关掉锁 fd 9 (否则常驻 yad 会永久占锁) 和本 FIFO 的写端。
+    # exec -a 让每个图标的 WM_CLASS 变成 dwm-tray-<key>: dwm 按类名在
+    # tray_order 里逐个排名, 而不是让七个图标共用 "Yad" 一个槽。
+    ( DWM_TRAY_KEY=$key exec -a "dwm-tray-$key" "$TRAY_YAD" \
+        --notification --listen --no-middle --hidden \
         --command="\"$_tray_cmd\" ${TRAY_ST[$key]} 1" \
-        --text="dwm" <"$fifo" {fd}>&- 9>&- &
+        --text="dwm" <"$fifo" {fd}>&- 9>&- ) &
     TRAY_PID[$key]=$!
 }
 
