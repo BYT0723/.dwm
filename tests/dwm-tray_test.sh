@@ -292,11 +292,21 @@ order=$(grep -n . "$YAD_LOG_DIR/mail.log")
 check "G11 visible 在 icon 之前 (yad 隐藏时丢弃 icon)" \
     '[[ $(log_of mail | grep -n "visible:true" | tail -1 | cut -d: -f1) -lt $(log_of mail | grep -n "icon:" | tail -1 | cut -d: -f1) ]]'
 
-# 状态不变 → 不重推
+# 状态不变 → 不重推状态; 隐藏→显示后的第一个 tick 只补推一次 icon
+# (yad 的 icon: 受 visible && embedded 守卫, 同批的 visible:true 握手未完时
+#  icon: 被丢弃 → 停在 yad 应用图标/绿色爪印; 见 tray_tick)
+sleep 0.1
+n1=$(grep -c '^icon:' "$YAD_LOG_DIR/mail.log")
+tray_tick
+sleep 0.1
+n2=$(grep -c '^icon:' "$YAD_LOG_DIR/mail.log")
+expect "G12 显示后下一 tick 补推一次 icon" "$((n2 - n1))" "1"
+check "G12b 补推行只含 icon (不重推 tooltip/visible)" \
+    '[[ $(log_of mail | tail -1) == icon:* ]]'
 before=$(log_of mail)
 tray_tick
 sleep 0.1
-expect "G12 状态不变不重复推送" "$(log_of mail)" "$before"
+expect "G12c 补推之后不再重复" "$(log_of mail)" "$before"
 
 # 归零 → 只推 visible:false
 printf '0\n' >"$mail_unread_path"

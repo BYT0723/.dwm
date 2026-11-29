@@ -15,6 +15,8 @@
 #   - FIFO 写端关闭 → yad 收 EOF 退出; 无读端的 printf >fifo 会阻塞 → 用
 #     `exec {fd}<>fifo` 常开写端, 每条消息只写 fd;
 #   - yad 会留一个 10x10 顶层窗口, dwm 不纳入 client list, 无可见副作用;
+#   - yad 的 icon: 只在 visible && embedded 时生效 (行间会跑一次事件循环),
+#     显示后的下一个 tick 必须补推一次, 否则停在 yad 应用图标 (绿色爪印);
 #   - 图标颜色取自 xrdb 的 theme 调色板, 切主题要重启本进程 (theme.sh 负责)。
 #
 # 测试缝: DWM_TRAY_NO_DAEMON=1 source 时不进 main, 只定义函数。
@@ -70,7 +72,7 @@ declare -A TRAY_ST=(
     [docker]="$ST_DOCKER"
 )
 
-declare -A TRAY_PID=() TRAY_FD=() TRAY_LAST=()
+declare -A TRAY_PID=() TRAY_FD=() TRAY_LAST=() TRAY_ICON_RETRY=()
 
 _tray_cmd="$WORK_DIR/dwm-statuscmd.sh"
 
@@ -237,7 +239,7 @@ tray_ensure() {
     local key=$1 pid=${TRAY_PID[$key]:-}
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
     tray_spawn "$key" || return 1
-    unset 'TRAY_LAST[$key]' # 新进程没有历史状态, 下一轮全量重推
+    unset 'TRAY_LAST[$key]' 'TRAY_ICON_RETRY[$key]' # 新进程没有历史状态, 下一轮全量重推
     # 刚 spawn 的 yad 还没 dock 完, 这一轮推过去会被丢掉 (实测 icon: 丢失退化
     # 成应用图标), 让调用方本轮跳过, 下一 tick 再推
     return 1
@@ -253,13 +255,30 @@ tray_send() { # <key> <batch: 多行命令>
 }
 
 tray_tick() {
-    local key state icon
+    local key state icon was_visible
     for key in "${TRAY_KEYS[@]}"; do
         tray_ensure "$key" || continue
         tray_state "$key"
 
+        was_visible=0
+        [ -n "${TRAY_LAST[$key]:-}" ] && was_visible=${TRAY_LAST[$key]%%|*}
+
         state="$_tv|$_tc|$_tt|$_tm"
-        [ "$state" = "${TRAY_LAST[$key]:-}" ] && continue
+        if [ "$state" = "${TRAY_LAST[$key]:-}" ]; then
+            # 补推图标: yad 只在 visible && embedded 时才应用 icon:
+            # (notification.c 的 set_icon 守卫)。刚 spawn/刚显示的 yad 在同一批
+            # 里 visible:true 之后还没完成 dock 握手, icon: 被静默丢弃并停在 yad
+            # 应用图标 (绿色爪印); 状态没变就不会再推, 于是爪印一直留着 ——
+            # 切主题/热重启后图标变爪印就是这条路径。下一 tick 必然已 embedded,
+            # 所以这里补推一次 (只在隐藏→显示后的第一个 tick)。
+            if ((_tv)) && ((${TRAY_ICON_RETRY[$key]:-0} > 0)); then
+                if icon=$(tray_icon "${TRAY_GLYPH[$key]}" "$_tc"); then
+                    tray_send "$key" "icon:$icon"
+                fi
+                unset 'TRAY_ICON_RETRY[$key]'
+            fi
+            continue
+        fi
         TRAY_LAST[$key]=$state
 
         if ((_tv)); then
@@ -272,8 +291,11 @@ tray_tick() {
             batch+=$'\n'"tooltip:${_tt//$'\n'/ }"
             batch+=$'\n'"menu:${_tm//$'\n'/ }"
             tray_send "$key" "$batch"
+            # 隐藏→显示 (或新 spawn) 的这一批可能输掉 dock 竞态, 下一个 tick 补推
+            [ "$was_visible" != "1" ] && TRAY_ICON_RETRY[$key]=1
         else
             tray_send "$key" "visible:false"
+            unset 'TRAY_ICON_RETRY[$key]'
         fi
     done
 }
