@@ -36,15 +36,138 @@ screencast_pid_path=${screencast_pid_path:-/tmp/screencaster_pid}
 
 # 托盘 key 列表; 每个 key 一个独立 WM_CLASS `dwm-tray-<key>`, 显示顺序由
 # dwm config.h 的 tray_order 逐项决定 (class 名即 yad 的 --name/--class)
+#
+# 每个 key 的配置分散在下面四张表, 加/改图标时按需同步:
+#   TRAY_ICON          图标源 (图片路径, 或 mpd 的 `glyph:` 字形)
+#   TRAY_ICON_VARIANTS 会随状态换图的 key (目前只有 proxy) 的备选源
+#   TRAY_COLORS        该 key 可能用到的状态色 (prewarm 据此预渲染)
+#   TRAY_ST            dwm-statuscmd.sh 的 ST 块 id (点击/菜单命令的第一个参数)
+#   TRAY_MENU          右键菜单 (由下方 `tray_menu <key> ...` 声明构建)
 TRAY_KEYS=(mail rss notify proxy screencast mpd docker)
-declare -A TRAY_GLYPH=(
-    [mail]="󰇮"
-    [rss]=""
-    [notify]=""
-    [proxy]="󰖟"
-    [screencast]=""
-    [mpd]=""
-    [docker]=""
+# ---- 图标源 ----
+# 通用图标一律取**当前** icon-theme 的图 (gsettings 管理的那个, 即 theme.sh 设的),
+# 名字用 freedesktop 通用名并在需要时给备选 (`a,b`), 沿主题的 Inherits 链回退,
+# 这样换主题/换发行版都不会因为某个 Papirus 专有名缺失而掉图。
+# 品牌图标 (dae / sing-box / docker) 不跟着主题走, 用仓库 assets 里的 svg。
+# 主题图标不保证声明 currentColor, 所以默认一律按状态色染色; 只有 `raw:` 前缀的
+# 源 (彩色品牌稿) 保持原色。
+
+# 图标根目录 (XDG 顺序), 只算一次
+TRAY_ICON_ROOTS=("${XDG_DATA_HOME:-$HOME/.local/share}/icons" "$HOME/.icons")
+_read_icon_roots() {
+    # IFS 默认不含 ':', 必须显式设成 ':' 才能按 XDG 规范拆多目录
+    local IFS=: dir
+    for dir in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+        TRAY_ICON_ROOTS+=("$dir/icons")
+    done
+}
+_read_icon_roots
+
+# 当前图标主题: gsettings (theme.sh 改的就是它) → ~/.xsettingsd → hicolor
+tray_current_theme() {
+    local theme
+    theme=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null)
+    theme=${theme//\'/}
+    if [ -z "$theme" ]; then
+        theme=$(sed -n 's/^Net\/IconThemeName "\(.*\)"$/\1/p' \
+            "${XDG_CONFIG_HOME:-$HOME/.config}/xsettingsd" 2>/dev/null)
+    fi
+    printf '%s\n' "${theme:-hicolor}"
+}
+
+tray_theme_dir() { # <主题名> → 主题目录
+    local theme=$1 base
+    for base in "${TRAY_ICON_ROOTS[@]}"; do
+        if [ -f "$base/$theme/index.theme" ]; then
+            printf '%s\n' "$base/$theme"
+            return 0
+        fi
+    done
+    return 1
+}
+
+tray_theme_chain() { # <主题名> [深度] → 主题名 + 它的 Inherits 链 (深度上限 3)
+    local theme=$1 depth=${2:-0} dir inherits name
+    [ "$depth" -gt 3 ] && return 0
+    printf '%s\n' "$theme"
+    dir=$(tray_theme_dir "$theme") || return 0
+    inherits=$(awk -F= '/^Inherits=/{print $2; exit}' "$dir/index.theme")
+    local IFS=,
+    for name in ${inherits:-}; do
+        tray_theme_chain "$name" $((depth + 1))
+    done
+}
+
+tray_theme_dirs() { # <主题目录> <尺寸> → 该主题声明的图标目录, 目标尺寸 > 16px/矢量 > 其余
+    local index=$1/index.theme list dir hi="" mid="" lo=""
+    [ -f "$index" ] || return 1
+    list=$(awk -F= '/^Directories=/{print $2; exit}' "$index")
+    for dir in ${list//,/ }; do
+        case "/$dir/" in
+        */${2}x${2}/* | */$2/*) hi+="$dir " ;;
+        */16x16/* | */16/* | */scalable/* | */symbolic/*) mid+="$dir " ;;
+        *) lo+="$dir " ;;
+        esac
+    done
+    printf '%s %s %s' "$hi" "$mid" "$lo"
+}
+
+tray_theme_find() { # <主题目录> <名字> <尺寸> → 图标文件
+    # 调用方可能改过 IFS (逗号), 这里按空格分词, 必须显式还原默认值
+    local IFS=$' \t\n'
+    local dir=$1 name=$2 size=$3 sub char ext file
+    for sub in $(tray_theme_dirs "$dir" "$size"); do
+        for char in "$name" "$name-symbolic"; do
+            for ext in svg png; do
+                file="$dir/$sub/$char.$ext"
+                if [ -f "$file" ]; then
+                    printf '%s\n' "$file"
+                    return 0
+                fi
+            done
+        done
+    done
+    return 1
+}
+
+tray_src() { # <名字[,备选名...]>[@尺寸] → 图标文件 (找不到打警告并返回 1)
+    local spec=$1 size=${1##*@} theme dir name file
+    [[ $size =~ ^[0-9]+$ ]] || size=16
+    local IFS=, candidates
+    candidates=(${spec%@*})
+    IFS=$' \t\n' # 恢复默认, 否则嵌套函数按空格分词会失效
+    for theme in $(tray_theme_chain "$TRAY_ICON_THEME"); do
+        dir=$(tray_theme_dir "$theme") || continue
+        for name in "${candidates[@]}"; do
+            file=$(tray_theme_find "$dir" "$name" "$size") && {
+                printf '%s\n' "$file"
+                return 0
+            }
+        done
+    done
+    printf 'dwm-tray: icon "%s" (%spx) not found in theme %s\n' "${candidates[*]}" "$size" "$TRAY_ICON_THEME" >&2
+    return 1
+}
+
+TRAY_ICON_THEME=${TRAY_ICON_THEME:-$(tray_current_theme)}
+# 品牌 logo: raw: 前缀表示不染色 (保持原色), 三处 (TRAY_ICON / _ti / prewarm 变体)
+# 必须用同一个字符串, 否则运行时会渲染出 prewarm 没预热的文件 (见下)
+TRAY_PROXY_ICON_DAE="raw:$WORK_DIR/assets/dae.svg"
+TRAY_PROXY_ICON_SINGBOX="raw:$WORK_DIR/assets/sing-box.svg"
+declare -A TRAY_ICON=(
+    [mail]=$(tray_src mail-unread,mail-message-new)
+    [rss]=$(tray_src application-rss+xml,feed-subscribe,internet-feed)
+    [notify]=$(tray_src notifications,preferences-system-notifications,notification-active@22)
+    [proxy]="$TRAY_PROXY_ICON_DAE"
+    [screencast]=$(tray_src media-record,camera-video)
+    [mpd]=$'glyph:\uf001' # Nerd Font 音符 (fa-music)
+    [docker]="$WORK_DIR/assets/docker-symbolic.svg"
+)
+# 一个 key 的状态可能对应多个图标源 (proxy: 谁在跑就用谁的 logo, 与 module.sh
+# 的 Proxy 入口同一优先级 dae > sing-box); prewarm 必须把它们全部渲染好, 否则
+# 运行中首次推送会触发 hicolor 缓存刷新, 正在 dock 的 GTK 拿不到新图
+declare -A TRAY_ICON_VARIANTS=(
+    [proxy]="$TRAY_PROXY_ICON_DAE $TRAY_PROXY_ICON_SINGBOX"
 )
 
 # 每个图标可能用到的语义色; main 启动时先全部渲染好再 spawn yad, 避免运行中
@@ -59,9 +182,7 @@ declare -A TRAY_COLORS=(
     [docker]="$white $blue $yellow $red"
 )
 
-# 左键动作 = dwm-statuscmd.sh <ST_ID> 1; 用启动参数 --command 而不是运行时
-# action: 启动属性不受 "隐藏时丢弃 icon/action" 的批次规则影响, 也不会因为
-# 第一轮推送被吞而永久失效 (首版漏了这一处, 左键点了没反应)
+# key → dwm-statuscmd.sh 的 ST 块 id (点击与菜单命令的第一个参数)
 declare -A TRAY_ST=(
     [mail]="$ST_MAIL"
     [rss]="$ST_RSS"
@@ -75,6 +196,57 @@ declare -A TRAY_ST=(
 declare -A TRAY_PID=() TRAY_FD=() TRAY_LAST=() TRAY_ICON_RETRY=()
 
 _tray_cmd="$WORK_DIR/dwm-statuscmd.sh"
+
+# ---- 交互: 左键 / 右键菜单 ----
+# yad 的 GtkStatusIcon 只有两个可编程入口, 两者最终都调
+#   dwm-statuscmd.sh <ST_ID> <动作码>
+# 与状态栏点击共用同一张命令表 (dwm-statuscmd.sh 里的 actions, left=1 等)。
+#
+#   左键 → yad 启动参数 --command (dock 时取一次)。不能改成运行时 action:
+#          推送批次在 yad 隐藏/未 dock 时会被丢弃, 丢了就永久失效 (首版踩过,
+#          表现为左键完全没反应)
+#   右键 → --listen 下推送的 `menu:` 多行, 每行 `标签!命令`, 行间用 `|` 分隔
+declare -A TRAY_ACT=(
+    [left]=1
+    [middle]=2
+    [right]=3
+    [scroll-up]=4
+    [scroll-down]=5
+)
+
+# 右键菜单: 每个 key 一行 `tray_menu <key> <标签> <动作> [<标签> <动作> ...]`
+# 菜单是静态的 → 加载时构建一次存进 TRAY_MENU, tray_state 每轮直接取用
+declare -A TRAY_MENU=()
+
+_tray_entry() { # <key> <标签> <动作> → $_tray_item (yad 菜单项)
+    local key=$1 label=$2 action=$3
+    printf -v _tray_item '%s!"%s" %s %s' "$label" "$_tray_cmd" "${TRAY_ST[$key]}" "${TRAY_ACT[$action]}"
+}
+
+tray_menu() { # <key> <标签> <动作> [<标签> <动作> ...]
+    local key=$1 out="" label action
+    shift
+    while (($# >= 2)); do
+        label=$1 action=$2
+        if [ -z "${TRAY_ACT[$action]:-}" ]; then
+            printf 'dwm-tray: unknown action "%s" in menu for %s\n' "$action" "$key" >&2
+            return 1
+        fi
+        _tray_entry "$key" "$label" "$action"
+        out+="$_tray_item|"
+        shift 2
+    done
+    TRAY_MENU[$key]=${out%|}
+}
+
+tray_menu mail "Open Thunderbird" left "Aerc" right
+tray_menu rss "Notify" left "Reader" right
+tray_menu notify "Pop all" left "Notification center" right
+tray_menu proxy "Proxy menu" left "Runtime status" right
+tray_menu screencast "Screencast menu" left "Stop recording" right
+tray_menu mpd "Open MPD" left "Volume +" scroll-up "Volume -" scroll-down \
+    "Stop MPD" middle "rmpc" right
+tray_menu docker "Container list" left "Monitor" right
 
 # yad tooltip 走 Pango markup, 曲名里的 & < > 必须转义
 _tray_esc() {
@@ -93,7 +265,6 @@ tray_state_mail() {
     [[ $unread =~ ^[0-9]+$ ]] || unread=0
     _tv=0 _tc=$yellow _tt="Mail: no unread"
     ((unread > 0)) && _tv=1 _tt="Mail: $unread unread"
-    _tm="Open Thunderbird!\"$_tray_cmd\" $ST_MAIL 1|Aerc!\"$_tray_cmd\" $ST_MAIL 3"
 }
 
 tray_state_rss() {
@@ -102,13 +273,11 @@ tray_state_rss() {
     [[ $unread =~ ^[0-9]+$ ]] || unread=0
     _tv=0 _tc=$yellow _tt="RSS: no unread"
     ((unread > 0)) && _tv=1 _tt="RSS: $unread unread"
-    _tm="Notify!\"$_tray_cmd\" $ST_RSS 1|Reader!\"$_tray_cmd\" $ST_RSS 3"
 }
 
 tray_state_notify() {
     local unread
     _tv=0 _tc=$yellow _tt="Notifications: 0"
-    _tm="Pop all!\"$_tray_cmd\" $ST_NOTIFY 1|Notification center!\"$_tray_cmd\" $ST_NOTIFY 3"
 
     # dunstctl 走 D-Bus, dunst 卡住会一直等; 限时并校验输出 (同 bar 版)
     unread=$(timeout 1 dunstctl count history 2>/dev/null)
@@ -120,7 +289,6 @@ tray_state_notify() {
 tray_state_proxy() {
     local dae="" singbox="" key value
     _tv=0 _tc=$white _tt="proxy: not running"
-    _tm="Proxy menu!\"$_tray_cmd\" $ST_PROXY 1|Runtime status!\"$_tray_cmd\" $ST_PROXY 3"
 
     if [ -f "$proxy_state_path" ]; then
         while IFS='=' read -r key value; do
@@ -131,25 +299,26 @@ tray_state_proxy() {
         done <"$proxy_state_path"
 
         if [[ $dae == suspended ]]; then
-            _tv=1 _tc=$yellow _tt="dae: suspended"
+            _tv=1 _tc=$yellow _tt="dae: suspended" _ti=$TRAY_PROXY_ICON_DAE
         elif [[ $dae == running || $dae == unknown ]]; then
-            _tv=1 _tc=$white _tt="dae: ${dae:-unknown}"
+            _tv=1 _tc=$white _tt="dae: ${dae:-unknown}" _ti=$TRAY_PROXY_ICON_DAE
         elif [[ $singbox == running ]]; then
-            _tv=1 _tc=$white _tt="sing-box: running"
+            _tv=1 _tc=$white _tt="sing-box: running" _ti=$TRAY_PROXY_ICON_SINGBOX
         fi
         return 0
     fi
 
-    # 缓存尚未建立 (daemon 未起) → 保留旧的进程探测行为
-    if pgrep -x sing-box >/dev/null || pgrep -x dae >/dev/null; then
-        _tv=1 _tt="proxy: running"
+    # 缓存尚未建立 (daemon 未起) → 回退进程探测, 图标按探测到的 daemon 选
+    if pgrep -x dae >/dev/null; then
+        _tv=1 _tt="proxy: running" _ti=$TRAY_PROXY_ICON_DAE
+    elif pgrep -x sing-box >/dev/null; then
+        _tv=1 _tt="proxy: running" _ti=$TRAY_PROXY_ICON_SINGBOX
     fi
 }
 
 tray_state_screencast() {
     local pid=""
     _tv=0 _tc=$red _tt="Recording"
-    _tm="Screencast menu!\"$_tray_cmd\" $ST_SCREENCAST 1|Stop recording!\"$_tray_cmd\" $ST_SCREENCAST 3"
 
     [ -r "$screencast_pid_path" ] && read -r pid <"$screencast_pid_path"
     [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && {
@@ -161,7 +330,6 @@ tray_state_screencast() {
 tray_state_mpd() {
     local song="" state=""
     _tv=0 _tc=$white _tt="MPD: stopped"
-    _tm="Open MPD!\"$_tray_cmd\" $ST_MPD 1|Volume +!\"$_tray_cmd\" $ST_MPD 4|Volume -!\"$_tray_cmd\" $ST_MPD 5|Stop MPD!\"$_tray_cmd\" $ST_MPD 2|rmpc!\"$_tray_cmd\" $ST_MPD 3"
 
     # 文件存在 = MPD 可达 (daemon 连不上会删掉); 空文件 = 还没收到 idle 事件
     [ -f "$mpd_status_path" ] || return 0
@@ -180,7 +348,6 @@ tray_state_mpd() {
 tray_state_docker() {
     local running total unhealthy restarting
     _tv=0 _tc=$white _tt="Docker"
-    _tm="Container list!\"$_tray_cmd\" $ST_DOCKER 1|Monitor!\"$_tray_cmd\" $ST_DOCKER 3"
 
     [ -f "$docker_count_path" ] || return 0
     read -r running total unhealthy restarting <"$docker_count_path"
@@ -196,7 +363,8 @@ tray_state_docker() {
 }
 
 tray_state() {
-    _tv=0 _tc=$white _tt="" _tm=""
+    _tv=0 _tc=$white _tt="" _ti=""
+    _tm=${TRAY_MENU[$1]:-}
     case "$1" in
     mail) tray_state_mail ;;
     rss) tray_state_rss ;;
@@ -230,7 +398,7 @@ tray_spawn() {
     ( DWM_TRAY_KEY=$key exec "$TRAY_YAD" \
         --notification --listen --no-middle --hidden \
         --name="dwm-tray-$key" --class="dwm-tray-$key" \
-        --command="\"$_tray_cmd\" ${TRAY_ST[$key]} 1" \
+        --command="\"$_tray_cmd\" ${TRAY_ST[$key]} ${TRAY_ACT[left]}" \
         --text="dwm" <"$fifo" {fd}>&- 9>&- ) &
     TRAY_PID[$key]=$!
 }
@@ -264,7 +432,8 @@ tray_tick() {
         was_visible=0
         [ -n "${TRAY_LAST[$key]:-}" ] && was_visible=${TRAY_LAST[$key]%%|*}
 
-        state="$_tv|$_tc|$_tt|$_tm"
+        # 图标源也进比较键: proxy 换 daemon 时文本一般也变, 但不依赖这个巧合
+        state="$_tv|$_tc|$_tt|$_tm|${_ti:-}"
         if [ "$state" = "${TRAY_LAST[$key]:-}" ]; then
             # 补推图标: yad 只在 visible && embedded 时才应用 icon:
             # (notification.c 的 set_icon 守卫)。刚 spawn/刚显示的 yad 在同一批
@@ -273,7 +442,7 @@ tray_tick() {
             # 切主题 (restart_tray) 后图标变爪印就是这条路径。下一 tick 必然
             # 已 embedded, 所以这里补推一次 (只在隐藏→显示后的第一个 tick)。
             if ((_tv)) && ((${TRAY_ICON_RETRY[$key]:-0} > 0)); then
-                if icon=$(tray_icon "${TRAY_GLYPH[$key]}" "$_tc"); then
+                if icon=$(tray_icon "${_ti:-${TRAY_ICON[$key]}}" "$_tc"); then
                     tray_send "$key" "icon:$icon"
                 fi
                 unset 'TRAY_ICON_RETRY[$key]'
@@ -286,7 +455,7 @@ tray_tick() {
             # 同一批里先 visible 再 icon: 隐藏的 yad 会丢弃 icon, 两者必须同批;
             # dock 握手的竞态由下一 tick 的补推兜住 (见上)
             local batch="visible:true"
-            if icon=$(tray_icon "${TRAY_GLYPH[$key]}" "$_tc"); then
+            if icon=$(tray_icon "${_ti:-${TRAY_ICON[$key]}}" "$_tc"); then
                 batch+=$'\n'"icon:$icon"
             fi
             batch+=$'\n'"tooltip:${_tt//$'\n'/ }"
@@ -315,10 +484,12 @@ tray_cleanup() {
 
 # 预渲染 (首次几秒, 之后命中缓存): 图标文件和 hicolor 缓存必须在 yad dock 之前就绪
 tray_prewarm() {
-    local key color
+    local key color src
     for key in "${TRAY_KEYS[@]}"; do
-        for color in ${TRAY_COLORS[$key]}; do
-            tray_icon "${TRAY_GLYPH[$key]}" "$color" >/dev/null || true
+        for src in ${TRAY_ICON_VARIANTS[$key]:-${TRAY_ICON[$key]}}; do
+            for color in ${TRAY_COLORS[$key]}; do
+                tray_icon "$src" "$color" >/dev/null || true
+            done
         done
     done
 }

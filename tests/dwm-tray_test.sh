@@ -30,15 +30,11 @@ printf '#!/bin/sh\nexit 1\n' >"$TMPBIN/pgrep"
 cat >"$TMPBIN/magick" <<'EOF'
 #!/bin/bash
 echo x >>"${MAGICK_COUNT:-/dev/null}"
+printf '%s\n' "$*" >>"${MAGICK_ARGS:-/dev/null}"
 last="${@: -1}"
 out="${last#png:}"
 printf 'PNG' >"$out"
 EOF
-cat >"$TMPBIN/fc-match" <<'EOF'
-#!/bin/sh
-echo "${MOCK_FONT:-/dev/null}"
-EOF
-
 # gtk-update-icon-cache: 记录刷新次数
 cat >"$TMPBIN/gtk-update-icon-cache" <<'EOF'
 #!/bin/sh
@@ -65,8 +61,34 @@ chmod +x "$TMPBIN"/*
 
 export PATH="$TMPBIN:$PATH"
 export MAGICK_COUNT="$TMPD/magick.count"
+export MAGICK_ARGS="$TMPD/magick.args"
 
-# 测试用的字体文件 (存在即可, 内容无关)
+# 图标主题 fixture: 当前主题 TestTheme (Inherits=BaseTheme), 只用 freedesktop 通用名
+export XDG_DATA_HOME="$TMPD/xdg"
+export TRAY_ICON_THEME=TestTheme
+mk_theme() { # <主题> <继承 (空串=无)> <Directories>
+    local theme=$1 inherits=$2 dirs=$3 dir
+    mkdir -p "$XDG_DATA_HOME/icons/$theme"
+    {
+        printf '[Icon Theme]\nName=%s\n' "$theme"
+        [ -n "$inherits" ] && printf 'Inherits=%s\n' "$inherits"
+        printf 'Directories=%s\n' "$dirs"
+        for dir in ${dirs//,/ }; do
+            printf '\n[%s]\nSize=16\nType=Fixed\n' "$dir"
+        done
+    } >"$XDG_DATA_HOME/icons/$theme/index.theme"
+}
+mk_theme TestTheme BaseTheme 16x16/status,22x22/status
+mk_theme BaseTheme "" 16x16/status
+for dir in 16x16/status 22x22/status; do
+    mkdir -p "$XDG_DATA_HOME/icons/TestTheme/$dir"
+    for n in mail-unread notifications media-record; do
+        printf '<svg fill="currentColor"/>' >"$XDG_DATA_HOME/icons/TestTheme/$dir/$n.svg"
+    done
+done
+mkdir -p "$XDG_DATA_HOME/icons/BaseTheme/16x16/status"
+printf '<svg fill="currentColor"/>' >"$XDG_DATA_HOME/icons/BaseTheme/16x16/status/application-rss+xml.svg"
+# glyph 源用的假字体 (存在即可; 设了 TRAY_FONT 就不走 fc-match)
 printf 'font' >"$TMPD/font.ttf"
 export TRAY_FONT="$TMPD/font.ttf"
 export TRAY_CACHE_DIR="$TMPD/cache"
@@ -121,29 +143,83 @@ wait_log() { # <key> <needle> [超时 10ms 次数]
 
 # ================= A. 图标渲染 =================
 echo "A. tray-icon"
+src="${TRAY_ICON[mail]}"
 : >"$MAGICK_COUNT"
+: >"$MAGICK_ARGS"
 : >"$ICON_CACHE_COUNT"
-p=$(tray_icon "M" "$white")
-icon_file="$TRAY_ICON_THEME_DIR/$TRAY_ICON_SUBDIR/$p.png"
+p=$(tray_icon "$src" "$white")
 check "A1 返回图标名 (无路径分隔符)" '[[ $p != */* ]]'
-check "A2 PNG 落在 hicolor 主题里" '[[ -f $icon_file ]]'
+check "A2 16px/32px 各一份 PNG 落在 hicolor" \
+    '[[ -f $TRAY_ICON_THEME_DIR/16x16/apps/$p.png && -f $TRAY_ICON_THEME_DIR/32x32/apps/$p.png ]]'
 n=$(wc -l <"$MAGICK_COUNT")
-expect "A3 首次渲染调用 magick 一次" "$n" "1"
+expect "A3 首次渲染每个尺寸各调一次 magick" "$n" "2"
 n=$(wc -l <"$ICON_CACHE_COUNT")
-expect "A4 新图标刷新一次缓存" "$n" "1"
-p2=$(tray_icon "M" "$white")
+expect "A4 新图标只刷新一次缓存" "$n" "1"
+p2=$(tray_icon "$src" "$white")
 expect "A5 同参数命中缓存" "$p2" "$p"
 n=$(wc -l <"$MAGICK_COUNT")
-expect "A6 命中缓存不重复调用 magick" "$n" "1"
-p3=$(tray_icon "M" "$yellow")
-check "A7 换颜色生成不同图标" '[[ $p3 != "$p" ]]'
+expect "A6 命中缓存不重复调用 magick" "$n" "2"
+p3=$(tray_icon "$src" "$yellow")
+check "A7 换颜色生成不同图标" '[[ $p3 != $p ]]'
 n=$(wc -l <"$MAGICK_COUNT")
-expect "A8 新颜色重新渲染" "$n" "2"
-TRAY_FONT="$TMPD/nope.ttf"
-out=$(tray_icon "M" "$white" 2>/dev/null)
+expect "A8 新颜色重新渲染两个尺寸" "$n" "4"
+check "A9 目标色进 magick 调用 (染色而非原图色)" 'grep -qF -- "-fill $yellow -colorize 100" "$MAGICK_ARGS"'
+out=$(tray_icon "$TMPD/nope.svg" "$white" 2>/dev/null)
 rc=$?
-expect "A9 缺字体: 返回 1 且无输出" "$rc:$out" "1:"
-export TRAY_FONT="$TMPD/font.ttf"
+expect "A10 缺图标源: 返回 1 且无输出" "$rc:$out" "1:"
+# glyph: 源 (mpd 用 Nerd Font 音符, 不换图片)
+: >"$MAGICK_ARGS"
+g1=$(tray_icon "glyph:X" "$blue")
+check "A11 glyph 源返回图标名" '[[ -n $g1 && $g1 != */* ]]'
+check "A12 glyph 源走 magick label (带 -font/-pointsize)" \
+    'grep -q -- "-pointsize" "$MAGICK_ARGS" && grep -q -- "-font" "$MAGICK_ARGS"'
+check "A13 glyph 两个尺寸都渲染" '[[ -f $TRAY_ICON_THEME_DIR/16x16/apps/$g1.png && -f $TRAY_ICON_THEME_DIR/32x32/apps/$g1.png ]]'
+out=$(TRAY_FONT="$TMPD/nope.ttf" tray_icon "glyph:X" "$blue" 2>/dev/null)
+rc=$?
+expect "A14 glyph 缺字体: 返回 1 且无输出" "$rc:$out" "1:"
+check "A15 dwm-tray 的 mpd 仍是 glyph 源" 'grep -q "mpd.*glyph:" "$REPO/dwm-tray.sh"' 
+# 染色策略: 默认一律染色 (icon-theme 图不保证声明 currentColor), raw: 前缀才保留原色
+printf '<svg fill="#123456"/>' >"$TMPD/brand.svg"
+: >"$MAGICK_ARGS"
+r1=$(tray_icon "$TMPD/brand.svg" "$white")
+check "A16 默认染色 (magick 带 -colorize)" 'grep -q -- "-colorize" "$MAGICK_ARGS"'
+: >"$MAGICK_ARGS"
+r2=$(tray_icon "raw:$TMPD/brand.svg" "$white")
+check "A17 raw: 前缀保留原色 (无 -colorize)" '! grep -q -- "-colorize" "$MAGICK_ARGS"'
+check "A18 raw 与染色版是不同文件" '[[ $r1 != $r2 ]]'
+before=$(wc -l <"$MAGICK_COUNT")
+r3=$(tray_icon "raw:$TMPD/brand.svg" "$yellow")
+after=$(wc -l <"$MAGICK_COUNT")
+expect "A19 raw: 颜色不进缓存键" "$r3" "$r2"
+expect "A20 raw: 换颜色不重新渲染" "$((after - before))" "0"
+
+expect "A21 通用名从当前主题解析" "${TRAY_ICON[mail]}" \
+    "$XDG_DATA_HOME/icons/TestTheme/16x16/status/mail-unread.svg"
+expect "A22 沿 Inherits 链回退 (BaseTheme 提供 application-rss+xml)" "${TRAY_ICON[rss]}" \
+    "$XDG_DATA_HOME/icons/BaseTheme/16x16/status/application-rss+xml.svg"
+expect "A23 notify 取 22px 目录" "${TRAY_ICON[notify]}" \
+    "$XDG_DATA_HOME/icons/TestTheme/22x22/status/notifications.svg"
+expect "A24 @22 选 22px 目录" "$(tray_src notifications@22)" \
+    "$XDG_DATA_HOME/icons/TestTheme/22x22/status/notifications.svg"
+expect "A25 名字备选: 首选不存在时用次选" "$(tray_src nope,mail-unread)" \
+    "$XDG_DATA_HOME/icons/TestTheme/16x16/status/mail-unread.svg"
+out=$(TRAY_ICON_THEME=NoSuchTheme tray_src notifications 2>&1)
+rc=$?
+expect "A26 主题不存在: 返回 1" "$rc" "1"
+check "A27 stderr 指出名字与主题" '[[ $out == *"not found in theme NoSuchTheme"* ]]'
+# XDG_DATA_DIRS 必须按 ':' 拆分 (bash 默认 IFS 不含 ':', 曾整串当一个目录)
+mkdir -p "$TMPD/xdg2/icons/OtherTheme/16x16/status"
+printf '[Icon Theme]\nName=OtherTheme\nDirectories=16x16/status\n\n[16x16/status]\nSize=16\n' \
+    >"$TMPD/xdg2/icons/OtherTheme/index.theme"
+printf '<svg fill="currentColor"/>' >"$TMPD/xdg2/icons/OtherTheme/16x16/status/foo.svg"
+out=$(XDG_DATA_HOME=/nonexistent XDG_DATA_DIRS="$TMPD/xdg2:/nonexistent" bash -c '
+    export DWM_TRAY_NO_DAEMON=1
+    source "$1/dwm-tray.sh" 2>/dev/null
+    printf "%s\n" "${TRAY_ICON_ROOTS[@]}"' _ "$REPO")
+contains "A28 XDG_DATA_DIRS 多目录按 ':' 拆分" "$out" "$TMPD/xdg2/icons"
+printf '#!/bin/sh\necho "'"'"'MockTheme'"'"'"\n' >"$TMPBIN/gsettings"
+chmod +x "$TMPBIN/gsettings"
+expect "A29 当前主题取自 gsettings" "$(tray_current_theme)" "MockTheme"
 
 # ================= B. mail / rss / notify =================
 echo "B. mail/rss/notify"
@@ -188,23 +264,45 @@ printf 'dae=running\n' >"$proxy_state_path"
 tray_state proxy
 expect "C2 dae running → 可见" "$_tv" "1"
 expect "C3 dae running 白色" "$_tc" "$white"
+expect "C3b dae running → dae 图标" "$_ti" "$TRAY_PROXY_ICON_DAE"
 printf 'dae=suspended\n' >"$proxy_state_path"
 tray_state proxy
 expect "C4 dae suspended → 黄色" "$_tc" "$yellow"
+expect "C4b dae suspended → 仍是 dae 图标" "$_ti" "$TRAY_PROXY_ICON_DAE"
 printf 'sing-box=running\n' >"$proxy_state_path"
 tray_state proxy
 expect "C5 sing-box running → 可见" "$_tv" "1"
+expect "C5b sing-box running → sing-box 图标" "$_ti" "$TRAY_PROXY_ICON_SINGBOX"
 : >"$proxy_state_path"
 tray_state proxy
 expect "C6 空缓存 (确认都没跑) → 隐藏, 不回退 pgrep" "$_tv" "0"
+expect "C6b 都没跑 → 无图标源覆盖" "$_ti" ""
 # 无缓存 + pgrep 命中 → 回退旧行为
 printf '#!/bin/sh\nexit 0\n' >"$TMPBIN/pgrep"
 chmod +x "$TMPBIN/pgrep"
 rm -f "$proxy_state_path"
 tray_state proxy
 expect "C7 无缓存 + pgrep 命中 → 可见" "$_tv" "1"
+expect "C7b 回退探测 dae 优先 (同 module.sh)" "$_ti" "$TRAY_PROXY_ICON_DAE"
+# 只有 sing-box 在跑 → 回退探测也要换图标
+printf '#!/bin/sh\n[ "$2" = sing-box ]\n' >"$TMPBIN/pgrep"
+chmod +x "$TMPBIN/pgrep"
+tray_state proxy
+expect "C8 回退探测仅 sing-box → sing-box 图标" "$_ti" "$TRAY_PROXY_ICON_SINGBOX"
 printf '#!/bin/sh\nexit 1\n' >"$TMPBIN/pgrep"
 chmod +x "$TMPBIN/pgrep"
+d1=$(tray_icon "$TRAY_PROXY_ICON_DAE" "$white")
+d2=$(tray_icon "$TRAY_PROXY_ICON_SINGBOX" "$white")
+# _ti 必须命中 prewarm 预热过的源: 否则运行时会现场渲染新文件, 正在 dock 的 GTK
+# 拿不到图 (真实踩过: prewarm 用 raw:..., tick 用裸路径, 图标直接不显示)
+printf 'dae=running\n' >"$proxy_state_path"
+tray_state proxy
+check "C10 dae 的图标源在 prewarm 列表里" '[[ " ${TRAY_ICON_VARIANTS[proxy]} " == *" $_ti "* ]]'
+printf 'sing-box=running\n' >"$proxy_state_path"
+tray_state proxy
+check "C11 sing-box 的图标源在 prewarm 列表里" '[[ " ${TRAY_ICON_VARIANTS[proxy]} " == *" $_ti "* ]]'
+check "C12 品牌源带 raw: 前缀 (保持原色)" '[[ $_ti == raw:* ]]'
+check "C9 两个 daemon 渲染成不同图标" '[[ -n $d1 && -n $d2 && $d1 != $d2 ]]'
 
 # ================= D. screencast =================
 echo "D. screencast"
@@ -378,6 +476,28 @@ for f in "$YAD_LOG_DIR"/*.pid; do
 done
 expect "H2 TERM 后子进程全部退出" "$alive" "0"
 check "H3 trap 在 cleanup 后 exit" 'grep -q "tray_cleanup; exit 0" "$REPO/dwm-tray.sh"'
+
+# ================= I. 交互 / 菜单配置 =================
+echo "I. click/menu config"
+cmd="$REPO/dwm-statuscmd.sh"
+expect "I1 动作码与 dwm-statuscmd.sh 对齐 (1..5)" \
+    "${TRAY_ACT[left]} ${TRAY_ACT[middle]} ${TRAY_ACT[right]} ${TRAY_ACT[scroll-up]} ${TRAY_ACT[scroll-down]}" "1 2 3 4 5"
+expect "I2 菜单项格式: 标签!\"命令\" ST_ID 动作码" "${TRAY_MENU[mail]}" \
+    "Open Thunderbird!\"$cmd\" $ST_MAIL 1|Aerc!\"$cmd\" $ST_MAIL 3"
+expect "I3 mpd 菜单保持声明顺序" "${TRAY_MENU[mpd]}" \
+    "Open MPD!\"$cmd\" $ST_MPD 1|Volume +!\"$cmd\" $ST_MPD 4|Volume -!\"$cmd\" $ST_MPD 5|Stop MPD!\"$cmd\" $ST_MPD 2|rmpc!\"$cmd\" $ST_MPD 3"
+missing=""
+for k in "${TRAY_KEYS[@]}"; do [ -n "${TRAY_MENU[$k]:-}" ] || missing+="$k "; done
+expect "I4 每个 key 都有右键菜单" "$missing" ""
+TRAY_MENU[probe]="keep"
+out=$(tray_menu probe "X" bogus 2>&1)
+rc=$?
+expect "I5 未知动作: 返回 1" "$rc" "1"
+contains "I5b stderr 指出动作名" "$out" 'unknown action "bogus"'
+expect "I5c 失败不改写已有菜单" "${TRAY_MENU[probe]}" "keep"
+check "I6 左键命令用具名动作 (不再是裸 1)" 'grep -q "TRAY_ACT\[left\]" "$REPO/dwm-tray.sh"'
+check "I7 回调里不再内联菜单字符串" '! grep -qF "_tm=\"" "$REPO/dwm-tray.sh"'
+check "I8 菜单由 tray_state 统一取自 TRAY_MENU" 'grep -qF "TRAY_MENU[\$1]" "$REPO/dwm-tray.sh"'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

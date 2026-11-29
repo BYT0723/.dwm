@@ -23,7 +23,7 @@ dwm-status.sh ──sources──► dwm-status-tools.sh ──sources──► 
                                                            utils/vpsbandwidth.sh
                                                            ──requires─► curl, jq (update_proxy_status_daemon: dae lifecycle + sing-box process)
 dwm-statuscmd.sh ──sources──► utils/notify.sh, utils/vpsbandwidth.sh; ──requires──► curl, jq (ST_PROXY 右键读 dae runtime); ──calls──► xdg-open (sing-box Clash UI)
-dwm-tray.sh ──sources──► status-ids.sh, dwm-status-tools.sh, tools/tray-icon.sh; ──requires──► yad (--notification --listen), magick + CaskaydiaCove Nerd Font (fc-match), gtk-update-icon-cache; ──spawns──► 7× yad --notification --name/--class=dwm-tray-<key> (FIFO 常开写端)
+dwm-tray.sh ──sources──► status-ids.sh, dwm-status-tools.sh, tools/tray-icon.sh; ──requires──► yad (--notification --listen), magick (SVG 光栅化 + 染色, mpd 字形用 `label:`), fc-match/CaskaydiaCove Nerd Font (仅 `glyph:` 源), gtk-update-icon-cache, 当前 icon-theme 的通用名图标 (gsettings → `tray_src` 解析, 沿 Inherits 链) + `assets/docker-symbolic.svg` · `assets/dae.svg` · `assets/sing-box.svg` (proxy 按在跑的 daemon 选图); ──spawns──► 7× yad --notification --name/--class=dwm-tray-<key> (FIFO 常开写端)
 autostart.sh ──sources──► utils/launch.sh; ──launch check──► dwm-tray.sh (systray 图标)
 tools/theme.sh ──sources──► utils/notify.sh, utils/launch.sh, tools/monitor-brightness.sh
                 ──requires─► xsettingsd, dconf (gsettings), curl (GTK/portal 双通道广播 / auto 日出日落)
@@ -95,23 +95,29 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 
 | 函数 | 调用者 / 说明 |
 | ---- | ------------- |
-| `tray_state_<key>()` | mail/rss/notify/proxy/screencast/mpd/docker — 只填 `_tv`(0/1) / `_tc`(颜色) / `_tt`(tooltip) / `_tm`(菜单); 数据源全部是 dwm-status daemon 已写好的缓存, **不联网** (dunstctl 仍 `timeout 1`) |
-| `tray_state()` | tray_tick — 按 key 分派到上面的回调, 先重置四个全局 |
+| `tray_state_<key>()` | mail/rss/notify/proxy/screencast/mpd/docker — 只填 `_tv`(0/1) / `_tc`(颜色) / `_tt`(tooltip) / `_ti`(图标源覆盖, 目前只有 proxy 用); 右键菜单不在这里, 统一由 `tray_state` 从 `TRAY_MENU` 取; 数据源全部是 dwm-status daemon 已写好的缓存, **不联网** (dunstctl 仍 `timeout 1`) |
+| `tray_state()` | tray_tick — 先重置 `_tv/_tc/_tt/_ti` 并从 `TRAY_MENU[$key]` 填 `_tm`, 再按 key 分派到上面的回调 |
 | `tray_icon()` | 见 tools/tray-icon.sh — 返回图标名 |
-| `tray_spawn()` | main / tray_ensure — `mkfifo` + `exec {fd}<>fifo` 常开写端, 起 `yad --notification --listen --no-middle --hidden`, 子进程 `{fd}>&- 9>&-` |
+| `tray_spawn()` | main / tray_ensure — `mkfifo` + `exec {fd}<>fifo` 常开写端, 起 `yad --notification --listen --no-middle --hidden`, 子进程 `{fd}>&- 9>&-`; **左键** = 启动参数 `--command` 调 `dwm-statuscmd.sh <ST_ID> $TRAY_ACT[left]` |
 | `tray_ensure()` | tray_tick — 子进程死了就重生并让本轮跳过 (新 yad 还没 dock 完) |
 | `tray_send()` | tray_tick — 一次写入一批命令 (`printf '%s\n' "$batch" >&fd`); 分多次写会让 `icon:` 落到下一轮事件循环而被丢弃 |
 | `tray_tick()` | main 每 `TRAY_INTERVAL`(1s) — 状态变化才推 `visible/icon/tooltip/menu`; 隐藏只推 `visible:false` |
-| `tray_prewarm()` | main 启动 — 把每个图标可能用到的颜色全部渲染好并刷新 hicolor 缓存, 再 spawn yad (运行中新增图标会让正在 dock 的 GTK 拿不到图) |
+| `tray_prewarm()` | main 启动 — 把每个图标可能用到的**图标源 × 颜色**全部渲染好并刷新 hicolor 缓存, 再 spawn yad (运行中新增图标会让正在 dock 的 GTK 拿不到图); 图标源集合取 `TRAY_ICON_VARIANTS[key]` (缺省退化为 `TRAY_ICON[key]`) |
 | `tray_cleanup()` | trap EXIT / TERM — 杀 7 个 yad + 关写端 + 删 FIFO; TERM/HUP 用 `tray_cleanup; exit 0` (只 cleanup 不 exit 会让 `launch restart` 杀不掉旧实例) |
+| `tray_current_theme()` | 加载期 — 当前 icon-theme: `gsettings get ... icon-theme` → `~/.xsettingsd` 的 `Net/IconThemeName` → `hicolor` |
+| `tray_theme_dir()` / `tray_theme_chain()` | tray_src — 主题名 → 主题目录 (按 `TRAY_ICON_ROOTS`: `$XDG_DATA_HOME/icons`, `~/.icons`, `$XDG_DATA_DIRS/*/icons`) / 主题 + `Inherits` 链 (深度 ≤3) |
+| `tray_theme_dirs()` / `tray_theme_find()` | tray_src — 按 `index.theme` 的 `Directories=` 找图 (目标尺寸 > 16px/`scalable`/`symbolic` > 其余), 名字先试本体再试 `<名字>-symbolic` |
+| `tray_src()` | 加载期 (TRAY_ICON 赋值时) — `<名字[,备选名...]>[@<尺寸>]` → 图标文件: 当前主题 → Inherits 链, 每个名字按顺序试; 找不到打 stderr 并返回 1 (调用方得到空串 → 该图标不推送) |
 | `_tray_esc()` | mpd tooltip — 转义 `& < >` (yad tooltip 走 Pango markup) |
+| `tray_menu()` | 加载期 (`tray_menu <key> ...` 声明) — 把 `标签 动作` 对构建成 yad 的 `menu:` 多行格式 (每行 `标签!"dwm-statuscmd.sh" ST_ID 码`, `|` 分隔) 存进 `TRAY_MENU[key]`; 动作名 → 码查 `TRAY_ACT`, 未知动作打 stderr 返回 1 (菜单保持原值) |
+| `_tray_entry()` | tray_menu — 单个菜单项构建 (printf -v 零 fork) |
 | `main()` | 顶层 (`DWM_TRAY_NO_DAEMON=1` 时跳过) — flock 单实例 → prewarm → spawn → 0.5s 等 dock → tick 循环 |
 
 ### tools/tray-icon.sh
 
 | 函数 | 调用者 / 说明 |
 | ---- | ------------- |
-| `tray_icon()` | dwm-tray.sh (tick / prewarm) — Nerd Font 字形 + 颜色 → `~/.local/share/icons/hicolor/32x32/apps/dwm-tray-<hash>.png`, 返回图标名; 新文件后 `gtk-update-icon-cache -f -t`; 缓存键含 glyph/颜色/字号/画布/字体路径; 缺字体或 magick 失败返回 1 |
+| `tray_icon()` | dwm-tray.sh (tick / prewarm) — 图标源 (`<路径>`/`raw:<路径>`/`glyph:<字形>`) + 颜色 → `~/.local/share/icons/hicolor/{16,32}x{size}/apps/dwm-tray-<hash>.png`, 返回图标名; `magick -resize N` 光栅化, **默认追加 `-fill <color> -colorize 100` 染色** (只改 RGB 保留 alpha; 主题图标不保证声明 currentColor, 不能靠图纸判断), 只有 `raw:` 前缀的源 (dae/sing-box 这类彩色品牌稿) 原样输出且颜色不进缓存键; 源也可写成 `glyph:<字形>` (mpd 保留 Nerd Font 音符): 用 magick `label:` 按 `TRAY_GLYPH_RATIO`(画布高百分比, 缺省 80) 渲染, 字体取 `TRAY_FONT` 或 `fc-match` 的 ttf 路径 (IM 不认 family 名); 16px 直接用矢量渲染 (GtkStatusIcon 按 `_NET_SYSTEM_TRAY_ICON_SIZE` 取图, dwm 未设 → 16), 32px 备大尺寸请求; 新文件后 `gtk-update-icon-cache -f -t` 一次; 缓存键含 源路径/mtime/颜色(或 `raw`)/尺寸集合 (`TRAY_ICON_SIZES`, 缺省 `16 32`); 缺图或 magick 失败返回 1 |
 
 ### dwm-status-tools.sh（daemon）
 
@@ -845,13 +851,19 @@ calendar-lunar|󰃚|Lunar Calendar|
 
 ### 状态托盘（dwm-tray.sh）
 
-- **`yad` 的 `icon:` 只认图标主题名, 传文件路径会静默退化成 yad 应用图标 (绿色爪印)**: `--image=<path>` 是唯一认路径的入口, 但只在启动时生效; 运行中换色只能走主题名。因此图标渲染进 `~/.local/share/icons/hicolor/32x32/apps/dwm-tray-<hash>.png`, 新增后必须 `gtk-update-icon-cache -f -t` (不刷新则 GTK 索引里没有它 → 显示 image-missing)。回归测试 `tests/dwm-tray_test.sh` A 组。
-- **`visible:true` 与 `icon:` 必须同一次写入, 且显示后的下一 tick 要补推一次 `icon:`**: yad 的 `icon:` 只在 `gtk_status_icon_get_visible() && gtk_status_icon_is_embedded()` 成立时才真正应用 (`notification.c` 的 `set_icon` 守卫), 而它按行处理批次、行间跑一次 `gtk_main_iteration()`。`--hidden` 启动的 yad 根本不 dock (托盘里没有窗口), 所以 `visible:true` 触发 dock 后, 同批次的 `icon:` 是否生效取决于 `XEMBED_EMBEDDED_NOTIFY` 有没有在下一行前送到 —— 输掉就被静默丢弃, 图标停在 yad 应用图标 (绿色爪印), 而状态没变又不会重推。`tray_tick` 现在在"隐藏→显示/新 spawn"的那一批之后用 `TRAY_ICON_RETRY` 于下一 tick 补推一次 `icon:` (此时必然已 embedded, 最多错 1s)。切主题 (`restart_tray`)/重启托盘后可见图标变爪印就是这条路径, 与 dwm 热重启无关 (实测 SIGHUP 不会重置已设好的图标)。`tray_send` 仍拼多行 batch 一次写出 (tooltip/menu 要同批生效); 刚 spawn 的 yad 首轮同样会丢 → `tray_ensure` 重生后让本轮跳过, main 启动后 sleep 0.5。左键动作因此走启动参数 `--command="<dwm-statuscmd.sh> <ST_ID> 1"`, 不用运行时 `action:` (同样的丢弃风险, 且丢了就是"左键完全没反应")。回归测试 `tests/dwm-tray_test.sh` G12/G12b/G12c。
+- **`yad` 的 `icon:` 只认图标主题名, 传文件路径会静默退化成 yad 应用图标 (绿色爪印)**: `--image=<path>` 是唯一认路径的入口, 但只在启动时生效; 运行中换色只能走主题名。因此图标渲染进 `~/.local/share/icons/hicolor/{16,32}x{size}/apps/dwm-tray-<hash>.png`, 新增后必须 `gtk-update-icon-cache -f -t` (不刷新则 GTK 索引里没有它 → 显示 image-missing)。回归测试 `tests/dwm-tray_test.sh` A 组。
+- **图标用图片而非字体字形**: 早先版本用 magick `label:` 把 Nerd Font 字形画进 PNG (需 fc-match 定位 ttf, 且不同字体族的笔画重量在 16px 下差异明显: `md-*` 描边类会糊成一团)。现改用**当前 icon-theme** 的通用名图标 (见下一条) + `assets/docker-symbolic.svg` (从 `docker-svgrepo-com.svg` 去掉蓝色圆底/白色圆角底, 只留鲸鱼剪影), 由 `tray_icon` 光栅化后按状态色 colorize。**染色规则**: 默认一律染色 (主题图标不保证声明 `currentColor`, 靠图纸判断会漏), 只有 `raw:` 前缀的源 (dae/sing-box 这类彩色品牌稿) 保持原色。回归测试 `tests/dwm-tray_test.sh` A1-A10 / A16-A20。
+- **mpd 保留 Nerd Font 字形 (`glyph:` 源)**: 托盘其余各项都有满意的单色图, 只有 mpd 的音符图片效果不如字形, 故 `tray_icon` 保留 `glyph:<字形>` 分支 (magick `label:` + `TRAY_GLYPH_RATIO` 80%, 字体走 `TRAY_FONT` 或 `fc-match` 的 ttf)。除 mpd 外不应新增 glyph 源 (图片方案才是目标形态)。回归测试 `tests/dwm-tray_test.sh` A11-A15 (A15 静态守卫: `dwm-tray.sh` 里 mpd 必须是 glyph 源)。
+- **docker 剪影被裁已修复 (viewBox 偏移算错)**: `assets/docker-symbolic.svg` 首版 viewBox 写成 `15 13 48 48` —— 那是"未去掉外层 `translate(11,11)`"坐标系里的包围盒, 而文件里实际只保留了内层 `translate(5.38,10.06)`, 于是整块往右下位移, 鲸鱼头部/集装箱被切掉。现改为 `2.65 0 52 52` (按实测包围盒 x 4.5..52.8 / y 8.5..43.5 居中, 四周留 1.85 单位边距, 避免缩放取整再切边)。
+- **图标偏大时可以按尺寸挑源 (`名字@22`)**: `tray_src` 支持 `notifications@22` 这种写法 (@ 的作用域是整个 spec), 选该主题里 22px 目录的文件, 缩到 16px 后笔画更细。**notify 就是这个情况**: WhiteSur/Papirus 的 16px 铃铛实测 14x16, 而信封 16x12, 视觉上大一圈, 故用 `notifications@22` (12x13)。其余图标仍取 16px 目录; 不要引入 per-icon 缩放参数。
+- **proxy 图标跟随实际在跑的 daemon**: 托盘 proxy 与 `module.sh` 的 Proxy 入口同一优先级 (dae > sing-box), 所以图标也用各自 logo (`assets/dae.svg` / `assets/sing-box.svg`), 不再用通用的盾牌。`tray_state_proxy` 额外填 `_ti` (图标源覆盖), `tray_tick`/`tray_prewarm` 用 `${_ti:-${TRAY_ICON[$key]}}`, 且 `_ti` 进状态比较键 (换 daemon 即重推)。prewarm 必须覆盖两个 logo × 两个颜色 (`TRAY_ICON_VARIANTS[proxy]`), 否则首次切换会触发 hicolor 刷新。两图都是彩色品牌稿, 按 `tray_icon` 的规则**不染色** (保持原色), 因此 proxy 不再用图标颜色区分 running/suspended —— dae suspended 只体现在 tooltip (`dae: suspended`) 与右键菜单, 图标本身与 running 相同。**字符串必须三处一致**: `raw:` 前缀写在 `TRAY_PROXY_ICON_DAE/SINGBOX` 变量里, `TRAY_ICON` / `_ti` / prewarm 变体共用同一个值; 曾只给 `TRAY_ICON` 加前缀, tick 时 `_ti` 是裸路径 → 渲染出 prewarm 没预热过的文件, yad 正在 dock 拿不到图, 表现为 proxy 图标直接不显示 (GTK 图标缓存刷新与 dock 握手都不保证). 回归测试 `tests/dwm-tray_test.sh` C3b/C4b/C5b/C6b/C7b/C8/C9/C10-C12 (C10/C11 断言 `_ti` 必须命中 prewarm 列表)。
+- **点击与菜单的配置集中在一处**: 原先每个 `tray_state_<key>` 里内联 `_tm="标签!\"$cmd\" $ST_X 1|..."`, 动作码 (`1`/`3`/`4`/`5`) 裸写、左键又在 `tray_spawn` 里单独写一个 `1`, 看代码要先反查 `dwm-statuscmd.sh` 才能读懂。现在: `TRAY_ACT` 给动作码起名 (left/middle/right/scroll-*), `tray_menu <key> <标签> <动作> ...` 在脚本顶部声明菜单, 加载期构建一次进 `TRAY_MENU`, `tray_state` 统一填 `_tm`; 左键用 `${TRAY_ACT[left]}`, 菜单里不再出现裸数字。回归测试 `tests/dwm-tray_test.sh` I1-I8 (I5 未知动作必须报错且不改写菜单; I7 静态守卫: 回调里不得再出现 `_tm="`)。
+- **图标跟随当前 icon-theme, 名字用 freedesktop 通用名**: 主题由 `gsettings get … icon-theme` 决定 (= theme.sh 设的那个), 沿 `index.theme` 的 `Directories=` 与 `Inherits=` 链解析, 所以换主题/换发行版/主题装在 `~/.local/share/icons` 都不会掉图。**尽量用通用名而不是 Papirus 专有名**: 专有名 (`applications-email-panel` / `firewall-applet-shields_up` 等) 在别的主题里常常同名但不同画 (WhiteSur 里前者是回形针、后者是两个色块), 还会整类缺失; 现用 `mail-unread` / `application-rss+xml` / `notifications` / `media-record` 并带备选 (`a,b,c`), 每个名字再自动试 `<名字>-symbolic`。品牌图标 (dae / sing-box / docker) 不跟主题, 用仓库 `assets/`。**坑**: bash 默认 IFS 不含 `:`, 拆 `XDG_DATA_DIRS` 必须 `local IFS=:`; 反过来, 若在函数里把 IFS 临时设成 `,`, 再调用按空格分词的嵌套函数会失效 (曾导致整串目录当一个路径) —— 用完要恢复。回归测试 `tests/dwm-tray_test.sh` A21-A29。
 - **FIFO 写端必须常开**: 写端关闭 → yad 收 EOF 退出; 无读端的 `printf >fifo` 会阻塞 daemon。用 `exec {fd}<>fifo` (read-write) 常开, 每条消息只写 fd; 重生时先关旧 fd。
 - **TERM 只 cleanup 不 exit 会导致杀不掉旧实例**: 首版 `trap tray_cleanup TERM` 执行完继续跑循环 (还占 flock), `launch restart` 拉起的新实例秒退; 现 `trap 'tray_cleanup; exit 0' TERM INT HUP`。回归 H 组。
 - **中间键默认 quit**: 必须 `--no-middle`, 否则误触少一个图标 (tick 会重生, 但会跳到托盘末尾)。
 - **主题切换要重启**: 图标 PNG 按渲染时的前景色缓存, 颜色来自 xrdb; `tools/theme.sh _do_theme_change` 在 `xrdb -merge` 之后 `launch restart dwm-tray` (与 snixembed 同级)。
-- **图标显示 16px (已知视觉差异)**: GtkStatusIcon 对主题图标用 tray 的 `_NET_SYSTEM_TRAY_ICON_SIZE` (dwm 未设置 → GTK 默认 16), yad 的 `--icon-size` 对主题图标无效; snixembed 自绘 pixbuf 所以是 23。要统一得改 dwm (设置该 property) 或回到 `--image`+重生换色, 本版接受 16px。
+- **图标显示 16px (已知视觉差异)**: GtkStatusIcon 对主题图标用 tray 的 `_NET_SYSTEM_TRAY_ICON_SIZE` (dwm 未设置 → GTK 默认 16), yad 的 `--icon-size` 对主题图标无效; snixembed 自绘 pixbuf 所以是 23。要统一得改 dwm (设置该 property) 或回到 `--image`+重生换色, 本版接受 16px —— 但图标已按 16px 从矢量直接渲染一份 (`TRAY_ICON_SIZES`), 缩小失真不再有。
 - **内存**: 每个 yad ≈ PSS 22-23MB (RSS 74MB), 7 个 ≈ +155MB。
 - **托盘顺序**: 每个图标由 `exec -a dwm-tray-<key>` 拿到独立 WM_CLASS (`dwm-tray-mail`、`dwm-tray-docker` 等), dwm 按类名在 `tray_order` 里逐项排名 → 显示顺序只由 dwm 的 `config.h` 决定, 不再受 spawn 先后影响; 图标仍常驻、用 `visible:` 切显隐 (避免重生)。yad 会留一个 10×10 顶层窗口, dwm 不纳入 client list, 无可见副作用。
 
