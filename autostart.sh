@@ -37,6 +37,8 @@ desktop_setting() {
 
 application_launch() {
     # network manager 网络管理 systray icon
+    launch restart power-manager "mate-power-manager"
+    # network manager 网络管理 systray icon
     launch restart nm-applet "nm-applet"
     # pluseaudio systray icon
     launch restart pasystray "pasystray"
