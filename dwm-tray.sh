@@ -249,8 +249,9 @@ tray_send() { # <key> <batch: 多行命令>
     local key=$1 fd=${TRAY_FD[$key]:-}
     [ -n "$fd" ] || return 0
     [ -n "${TRAY_DEBUG:-}" ] && printf 'tray[%s] %s\n' "$key" "$2" >&2
-    # 必须一次写完: yad 按读到的一批行应用命令, 分多次写会落到不同事件循环轮次,
-    # 而 visible:true 之后再单独发 icon: 会被丢弃 (实测退化成 yad 应用图标)
+    # 必须一次写完: yad 按读到的一批行应用命令, 分多次写会让 tooltip/menu 落到
+    # 不同事件循环轮次; visible:true 之后的 icon: 还要等 dock 握手, 由下一次
+    # tick 的补推兜底 (见 tray_tick)
     printf '%s\n' "$2" >&"$fd"
 }
 
@@ -269,8 +270,8 @@ tray_tick() {
             # (notification.c 的 set_icon 守卫)。刚 spawn/刚显示的 yad 在同一批
             # 里 visible:true 之后还没完成 dock 握手, icon: 被静默丢弃并停在 yad
             # 应用图标 (绿色爪印); 状态没变就不会再推, 于是爪印一直留着 ——
-            # 切主题/热重启后图标变爪印就是这条路径。下一 tick 必然已 embedded,
-            # 所以这里补推一次 (只在隐藏→显示后的第一个 tick)。
+            # 切主题 (restart_tray) 后图标变爪印就是这条路径。下一 tick 必然
+            # 已 embedded, 所以这里补推一次 (只在隐藏→显示后的第一个 tick)。
             if ((_tv)) && ((${TRAY_ICON_RETRY[$key]:-0} > 0)); then
                 if icon=$(tray_icon "${TRAY_GLYPH[$key]}" "$_tc"); then
                     tray_send "$key" "icon:$icon"
@@ -282,8 +283,8 @@ tray_tick() {
         TRAY_LAST[$key]=$state
 
         if ((_tv)); then
-            # 同一批里先 visible 再 icon: yad 在隐藏状态会丢弃 icon, 而 visible
-            # 单独一轮之后再发 icon 也会被丢 (实测), 两者必须在同一次写入里
+            # 同一批里先 visible 再 icon: 隐藏的 yad 会丢弃 icon, 两者必须同批;
+            # dock 握手的竞态由下一 tick 的补推兜住 (见上)
             local batch="visible:true"
             if icon=$(tray_icon "${TRAY_GLYPH[$key]}" "$_tc"); then
                 batch+=$'\n'"icon:$icon"
@@ -292,7 +293,9 @@ tray_tick() {
             batch+=$'\n'"menu:${_tm//$'\n'/ }"
             tray_send "$key" "$batch"
             # 隐藏→显示 (或新 spawn) 的这一批可能输掉 dock 竞态, 下一个 tick 补推
-            [ "$was_visible" != "1" ] && TRAY_ICON_RETRY[$key]=1
+            if [ "$was_visible" != "1" ]; then
+                TRAY_ICON_RETRY[$key]=1
+            fi
         else
             tray_send "$key" "visible:false"
             unset 'TRAY_ICON_RETRY[$key]'
