@@ -663,7 +663,8 @@ auto_daemon() {
             tool-notify low "Auto Theme" "switched to $desired theme"
             # _do_theme_change 空模式 early-return 时 current-theme 不变,
             # 以文件校验为准再 SIGHUP, 避免无意义重启风暴
-            [ "$(get_current_theme)" = "$desired" ] && pkill -SIGHUP dwm
+            # -x 锚定 comm: 裸 `dwm` 会连带命中 sddm 的 dwm-session 包装脚本
+            [ "$(get_current_theme)" = "$desired" ] && pkill -SIGHUP -x dwm
             sleep 0.5 9>&-
         fi
 
@@ -713,7 +714,8 @@ apply)
     # 先停 daemon：否则它在切换间隙 tick 一次就会用插值覆盖手动端点亮度
     [ "$(get_auto_config "auto.enabled")" = "true" ] && "$0" auto off
     _do_theme_change "$mode"
-    pkill -SIGHUP dwm
+    # -x 锚定 comm: 裸 `dwm` 会连带命中 sddm 的 dwm-session 包装脚本
+    pkill -SIGHUP -x dwm
     exit 0
     ;;
 auto)

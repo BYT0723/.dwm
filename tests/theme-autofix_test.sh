@@ -7,7 +7,8 @@
 #      auto on 已有实例(锁被占)时不 spawn、不写死 pid
 # 运行: bash tests/theme-autofix_test.sh
 
-SCRIPT="$HOME/.dwm/tools/theme.sh"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$REPO/tools/theme.sh"
 TEST_DIR=$(mktemp -d)
 DAEMON=""
 
@@ -235,5 +236,13 @@ wait "$HOLDER" 2>/dev/null
 rm -f "$PF"
 if [ "$PF_HAD" = "1" ]; then echo "$PF_SAVED" >"$PF"; fi
 export THEME_LOCK="$TEST_DIR/theme-auto.lock"
+
+# ---- 场景 J: SIGHUP dwm 必须 -x 锚定 ----
+# pkill 的 pattern 是未锚定正则, 匹配 /proc/<pid>/comm。sddm 的会话包装脚本
+# dwm-session 的 comm 恰好含 "dwm", 裸 `pkill -SIGHUP dwm` 会把它一起杀掉 →
+# sddm-helper 关闭 PAM → logind 会话变 closing → polkit 不再按
+# allow_active=yes 放行, `systemctl reboot` 退回 auth_admin_keep 弹密码。
+check "J1 dwm SIGHUP 用 -x 锚定 comm (不误杀 dwm-session)" \
+    "[ -z \"\$(grep -h 'SIGHUP dwm' \"$SCRIPT\" \"$REPO/rofi/scripts/theme.sh\" | grep -v -- '-SIGHUP -x dwm')\" ]"
 
 exit $fail
