@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# handle_property 回归测试 (slider/color/file):
+# handle_property 回归测试 (slider/color/file/directory):
 #   A. 无 user properties (image/video) → 通知后返回, 无 set-property
 #   B. 单 slider + OK → 逐值实时 set, 保持最终值
 #   C. 单 slider + 取消 → 恢复原值
@@ -12,7 +12,9 @@
 #   P/Q/R. 单 combo 对象/字符串/数字 options → rofi 选 label 设 value
 #   S. combo 无 options → 回退自由输入
 #   I. 单 file + OK → yazi 选中 set 路径, 起始于壁纸目录
-#   J. file + 取消 → 恢复原值, 起始于当前值所在目录
+#   J. file + 取消 → 不 set (不得把外部默认值变成显式授权), 起始于当前值所在目录
+#   U. 单 directory + OK → yazi 选目录 set 路径, 起始于当前值目录
+#   V. directory + 取消 → 不 set (外部默认值不得变成显式授权)
 #   K. 多属性列表中 color 显示为 hex; set 时 hex 转回三元组
 #   T10. --labels 第四列优先于 project.json:text
 #   T11. 中文 label 重名时附 name, 选中不误改
@@ -74,7 +76,7 @@ source "$DWM/tools/wallpaper-lib.sh"
 source "$DWM/tools/wallpaper-render.sh"
 
 # 被测函数提取 (rofi 脚本顶层含 module_loop, 仅提取 handle_property + helper)
-eval "$(awk '/^(prop_tunables|prop_combo_options|prop_range|prop_color_hex|prop_hex_to_rgb|prop_commit_once|prop_label|prop_wall_dir|prop_pick_file|handle_property|_apply_property)\(\) \{/{f=1} f{print} f && /^}/{f=0}' "$DWM/rofi/scripts/wallpaper.sh")"
+eval "$(awk '/^(prop_tunables|prop_combo_options|prop_range|prop_color_hex|prop_hex_to_rgb|prop_commit_once|prop_label|prop_wall_dir|prop_pick_file|prop_pick_dir|handle_property|_apply_property)\(\) \{/{f=1} f{print} f && /^}/{f=0}' "$DWM/rofi/scripts/wallpaper.sh")"
 
 module_sub_rofi() { echo "rofi $*" >>"$XW_MOCK_LOG"; local _in; _in=$(cat); printf '%s\n' "$_in" >>"$TEST_DIR/rofi_in.txt"; [ -e "$SEL_FLAG" ] && return; touch "$SEL_FLAG"; local _line; _line=$(printf '%s\n' "$_in" | grep -F -m1 -x "$MOCK_PICK" || true); [ -n "$_line" ] || _line=$(printf '%s\n' "$_in" | grep -F -m1 "$MOCK_PICK" || printf '%s' "$MOCK_PICK"); printf '%s' "$_line"; }
 module_input() { echo "input $*" >>"$XW_MOCK_LOG"; printf '%s' "$MOCK_INPUT"; }
@@ -126,7 +128,7 @@ MONITOR="DP-1" MOCK_PICK="roleScale" handle_property
 check "D: 选中项被调节" 'grep -q "set-property roleScale=120" "$XW_MOCK_LOG"'
 check "D: 未选中项不动" '! grep -q "set-property volume=" "$XW_MOCK_LOG"'
 # label 过长时 rofi 默认 end 省略会吃掉右侧 value; 列表须用 middle 保留两端
-check "D: 选择列表启用 middle 省略" 'grep -q "Select a slider/color/file/bool/combo property middle" "$XW_MOCK_LOG"'
+check "D: 选择列表启用 middle 省略" 'grep -q "Select a slider/color/file/directory/bool/combo property middle" "$XW_MOCK_LOG"'
 
 # ---- E: 无 project.json range → fallback 0..100 ----
 reset_state
@@ -178,16 +180,38 @@ check "I: file OK 后不恢复空值" '! grep -q "set-property bgImage=$" "$XW_M
 check "I: yazi 起始于壁纸目录" 'grep -q "pick start=.*wall" "$XW_MOCK_LOG"'
 check "I: 不调 yad --file" '! grep -q "^yad .*--file" "$XW_MOCK_LOG"'
 
-# ---- J: file + 取消 → 恢复原值 (yazi 起始于当前值所在目录) ----
+# ---- J: file + 取消 → 不 set (yazi 起始于当前值所在目录) ----
 reset_state
 mkdir -p "$TEST_DIR/curdir"; touch "$TEST_DIR/curdir/cur.png"
 printf 'bgImage\tfile\t%s/cur.png\n' "$TEST_DIR/curdir" >"$XW_MOCK_STATE/props"
 prop_pick_file() { echo "pick start=$1" >>"$XW_MOCK_LOG"; return 1; }
 MONITOR="DP-1" MOCK_PICK="" handle_property
-check "J: file 取消时恢复原值" 'grep -q "set-property bgImage=$TEST_DIR/curdir/cur.png" "$XW_MOCK_LOG"'
+check "J: file 取消时不 set" '! grep -q "set-property bgImage=" "$XW_MOCK_LOG"'
 check "J: yazi 起始于当前值目录" 'grep -q "pick start=$TEST_DIR/curdir" "$XW_MOCK_LOG"'
 unset -f prop_pick_file
 eval "$(awk '/^prop_pick_file\(\) \{/{f=1} f{print} f && /^}/{f=0}' "$DWM/rofi/scripts/wallpaper.sh")"
+
+# ---- U: 单 directory + OK → yazi 选目录 set 路径, 起始于当前值 ----
+reset_state
+mkdir -p "$XW_MOCK_STATE/wall" "$TEST_DIR/curlyr" "$TEST_DIR/newlyr"
+printf 'lyricsdir\tdirectory\t%s\n' "$TEST_DIR/curlyr" >"$XW_MOCK_STATE/props"; export XW_PROPS_RC=0
+printf 'DP-1\tweb\t%s\t0\n' "$XW_MOCK_STATE/wall" >"$XW_MOCK_STATE/state"
+prop_pick_dir() { echo "pickdir start=$1" >>"$XW_MOCK_LOG"; printf '%s' "$TEST_DIR/newlyr"; }
+MONITOR="DP-1" MOCK_PICK="" handle_property
+check "U: directory OK 时 set 目录" 'grep -q "set-property lyricsdir=$TEST_DIR/newlyr" "$XW_MOCK_LOG"'
+check "U: 起始于当前值目录" 'grep -q "pickdir start=$TEST_DIR/curlyr" "$XW_MOCK_LOG"'
+check "U: directory 不弹 yad" '! grep -q "^yad " "$XW_MOCK_LOG"'
+
+# ---- V: directory + 取消 → 不 set (外部默认值不得变成显式授权) ----
+reset_state
+mkdir -p "$XW_MOCK_STATE/wall"
+printf 'lyricsdir\tdirectory\t/etc\n' >"$XW_MOCK_STATE/props"
+printf 'DP-1\tweb\t%s\t0\n' "$XW_MOCK_STATE/wall" >"$XW_MOCK_STATE/state"
+prop_pick_dir() { return 1; }
+MONITOR="DP-1" MOCK_PICK="" handle_property
+check "V: directory 取消时完全不 set" '! grep -q "set-property" "$XW_MOCK_LOG"'
+unset -f prop_pick_dir
+eval "$(awk '/^prop_pick_dir\(\) \{/{f=1} f{print} f && /^}/{f=0}' "$DWM/rofi/scripts/wallpaper.sh")"
 
 # ---- K: 多属性列表中 color 显示为 hex, slider 保持原值 ----
 reset_state

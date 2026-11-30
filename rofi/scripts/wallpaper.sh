@@ -327,14 +327,15 @@ handle_fps() {
     set_video_render_config "$MONITOR" fps "FPS" "Video frame rate limit (0 = unlimited, ≥ 0)" 0 &&
         reapply_video_wallpaper "$MONITOR"
 }
-# ---- Wallpaper user property (web slider/color/file/bool/combo) ----
+# ---- Wallpaper user property (web slider/color/file/directory/bool/combo) ----
 # --list-properties 仅 web 有输出 (image/video 直接失败);
 # group/Screen 属 -g 几何窗口, -m 无法寻址同样失败 → 通知后返回 (限定单 monitor)。
 # slider 走 yad --scale --print-partial 逐值实时 set;
 # color 的 yad 对话框无 partial (--changed-action 仅 CHK/CB/SW 有效),
 # 只能 OK 单次应用 / 取消恢复原值;
 # file 走 prop_pick_file (与 image/video select 同样的 yazi 选择器),
-# 选中即单次 set / 取消恢复原值;
+# 选中即单次 set / 取消不写 (回写原值会把 project.json 外部默认值变成显式授权);
+# directory 走 prop_pick_dir (yazi 选目录, 选中文件取 dirname), 同样取消不写;
 # bool 一键翻转直接 set, 无需对话框;
 # combo 经 project.json options 用 rofi 选 label → set value (无 options 则自由输入)。
 prop_tunables() { # 优先 --labels 四列 (name/type/value/label), 旧 CLI 回退三列并补空 label
@@ -342,7 +343,7 @@ prop_tunables() { # 优先 --labels 四列 (name/type/value/label), 旧 CLI 回�
     out=$(xwallpaper --list-properties --labels -m "$1" 2>/dev/null) ||
         out=$(xwallpaper --list-properties -m "$1" 2>/dev/null)
     printf '%s\n' "$out" | awk -F'\t' 'BEGIN{OFS="\t"}
-        $2 ~ /^(slider|color|file|bool|combo)$/ {
+        $2 ~ /^(slider|color|file|directory|bool|combo)$/ {
             if (NF < 4) $4 = ""
             print
         }'
@@ -402,6 +403,14 @@ prop_pick_file() { # <start-dir> → 输出选中路径; 取消/空返回非 0 (
     picked=$(cat "$tmp" 2>/dev/null)
     rm -f "$tmp"
     [ -n "$picked" ] || return 1
+    printf '%s' "$picked"
+}
+prop_pick_dir() { # <start-dir> → 输出选中目录; 选中文件取其 dirname; 取消/空返回非 0
+    local picked
+    picked=$(prop_pick_file "$1") || return 1
+    [ -n "$picked" ] || return 1
+    [ -d "$picked" ] || picked=$(dirname "$picked")
+    [ -d "$picked" ] || return 1
     printf '%s' "$picked"
 }
 prop_color_hex() { # "r g b" (0..1 floats) → #rrggbb; 非法输入输出空
@@ -499,7 +508,7 @@ handle_property() {
             menu+="$line"$'\n'
         done <<<"$tunables"
         menu+="$RESET_LINE"$'\n'
-        chosen=$(printf '%s' "$menu" | module_sub_rofi "Property ($MONITOR)" "Select a slider/color/file/bool/combo property" middle)
+        chosen=$(printf '%s' "$menu" | module_sub_rofi "Property ($MONITOR)" "Select a slider/color/file/directory/bool/combo property" middle)
         [ -z "$chosen" ] && return
         if [ "$chosen" = "$RESET_LINE" ]; then
             prop_reset
@@ -585,13 +594,20 @@ _apply_property() { # <name>: 按 type 调起对应编辑器 ($tunables 取自�
     fi
     if [ "$type" = "file" ]; then
         # 与 image/video select 同样的 yazi 选择器 (起始于当前值所在目录, 无值时用壁纸目录);
-        # 选中即单次 set, 取消则恢复原值 (无 partial, 恢复即 no-op)
+        # 选中即单次 set; 取消不写: 回写原值会把 project.json 外部默认值变成显式授权
         start="$dir"
         [ -f "$cur" ] && start=$(dirname "$cur")
         if new=$(prop_pick_file "$start"); then
             xwallpaper --set-property "$name=$new" -m "$MONITOR" 2>/dev/null
-        else
-            xwallpaper --set-property "$name=$original" -m "$MONITOR" 2>/dev/null
+        fi
+        return
+    fi
+    if [ "$type" = "directory" ]; then
+        # 目录属性 (WE fetchall/ondemand): 选中目录即 set; 取消不写 (同上)
+        start="$dir"
+        [ -d "$cur" ] && start="$cur"
+        if new=$(prop_pick_dir "$start"); then
+            xwallpaper --set-property "$name=$new" -m "$MONITOR" 2>/dev/null
         fi
         return
     fi
