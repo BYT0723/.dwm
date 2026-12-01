@@ -36,10 +36,12 @@ desktop_setting() {
 }
 
 application_launch() {
-    # network manager 网络管理 systray icon
+    # battery manager 电源管理 systray icon
     launch restart power-manager "mate-power-manager"
     # network manager 网络管理 systray icon
     launch restart nm-applet "nm-applet"
+    # bluetooth manager 蓝牙管理 systray icon
+    launch restart blueman-applet "blueman-applet"
     # pluseaudio systray icon
     launch restart pasystray "pasystray"
     # input method
