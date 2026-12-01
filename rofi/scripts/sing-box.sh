@@ -45,7 +45,7 @@ get_selectors() {
                 delay_str="${delay:-✗}"
             fi
             printf "%s\t  %s\t%s\n" "$key" "$now" "$delay_str"
-        done | column -t -s $'\t' -R 3
+        done | column -t -o "         " -s $'\t' -R 3
 }
 
 get_options() {
@@ -78,7 +78,7 @@ get_options() {
 				show = name " → " now
 			printf "%s\t%s\t%s\n", marker show, type, delay_str
 		}
-	' | column -t -s $'\t' -R 3
+	' | column -t -o "      " -s $'\t' -R 3
 }
 
 get_now() {
@@ -98,7 +98,7 @@ switch_node() {
 }
 
 # Group select
-chosen=$(get_selectors | module_sub_rofi " Proxies" "Selector Proxies")
+chosen=$(get_selectors | module_sub_rofi " Sing-Box" "Selector Outbounds")
 [[ -z "$chosen" ]] && exit 0
 read -r group __ <<<"$chosen"
 
