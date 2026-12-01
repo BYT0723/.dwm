@@ -5,6 +5,8 @@
 #   C. 都不在 → 通知 not running
 #   D. dae 在但 API 不可达/响应无效 → 通知错误
 #   E. 静态守卫: 右键指向 _proxy_right_click
+#   F. 左键按在跑的 daemon 分派: dae → dae.sh, sing-box → sing-box.sh, 都没跑 →
+#      通知 (不再硬编码 dae, 否则 sing-box 时左键空操作)
 #
 # dwm-statuscmd.sh 顶层按 $1 分发, 传不存在的 cmdIndex (999) 空转;
 # 在仓库根目录下用 bash -c source (使 $0=bash, WORK_DIR=".")。
@@ -112,6 +114,61 @@ check "D2 响应无效" '[[ $out == *"invalid response"* ]]'
 
 action=$(cd "$ROOT" && bash -c 'source ./dwm-statuscmd.sh 999 1; printf "%s" "${actions[$ST_PROXY,$right]}"')
 check "E1 右键走 _proxy_right_click" '[[ $action == _proxy_right_click ]]'
+action=$(cd "$ROOT" && bash -c 'source ./dwm-statuscmd.sh 999 1; printf "%s" "${actions[$ST_PROXY,$left]}"')
+check "E2 左键走 _proxy_left_click" '[[ $action == _proxy_left_click ]]'
+
+# ---------------- F: 左键分派 ----------------
+# 用桩脚本顶替 rofi/scripts/{dae,sing-box}.sh, 只记录被调的是谁
+STUB="$TMPD/rofi-scripts"
+mkdir -p "$STUB"
+for engine in dae sing-box; do
+    printf '#!/bin/sh\nprintf "%%s\\n" "%s" >>"$LOG"\n' "$engine" >"$STUB/$engine.sh"
+    chmod +x "$STUB/$engine.sh"
+done
+
+run_left() { # env: MOCK_DAE_RUNNING MOCK_SINGBOX_RUNNING
+    : >"$LOG"
+    (
+        cd "$ROOT" &&
+            MOCK_DAE_RUNNING="${MOCK_DAE_RUNNING:-1}" \
+                MOCK_SINGBOX_RUNNING="${MOCK_SINGBOX_RUNNING:-1}" \
+                STUB="$STUB" \
+                bash -c '
+                    notify-send() {
+                        local -a a=("$@")
+                        printf "%s\n" "${a[-2]}" "${a[-1]}" >"$LOG"
+                    }
+                    pgrep() {
+                        local name=${!#}
+                        case "$name" in
+                        dae) return "${MOCK_DAE_RUNNING:-1}" ;;
+                        sing-box) return "${MOCK_SINGBOX_RUNNING:-1}" ;;
+                        esac
+                        return 1
+                    }
+                    source ./dwm-statuscmd.sh 999 1
+                    ROFI_SCRIPT_DIR="$STUB"
+                    _proxy_left_click
+                '
+    ) >/dev/null 2>&1
+    if [[ -s "$LOG" ]]; then cat "$LOG"; fi
+}
+
+MOCK_DAE_RUNNING=0 MOCK_SINGBOX_RUNNING=1
+out=$(run_left)
+check "F1 dae 在跑 → dae.sh" '[[ $out == dae ]]'
+
+MOCK_DAE_RUNNING=1 MOCK_SINGBOX_RUNNING=0
+out=$(run_left)
+check "F2 只有 sing-box → sing-box.sh" '[[ $out == sing-box ]]'
+
+MOCK_DAE_RUNNING=0 MOCK_SINGBOX_RUNNING=0
+out=$(run_left)
+check "F3 两个都在跑 → dae 优先 (同 module.sh)" '[[ $out == dae ]]'
+
+MOCK_DAE_RUNNING=1 MOCK_SINGBOX_RUNNING=1
+out=$(run_left)
+check "F4 都没跑 → 通知 not running" '[[ $out == *"not running"* ]]'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

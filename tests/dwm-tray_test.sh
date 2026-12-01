@@ -265,6 +265,7 @@ tray_state proxy
 expect "C2 dae running → 可见" "$_tv" "1"
 expect "C3 dae running 白色" "$_tc" "$white"
 expect "C3b dae running → dae 图标" "$_ti" "$TRAY_PROXY_ICON_DAE"
+expect "C3c dae running → dae 的右键菜单" "$_tm" "${TRAY_MENU[proxy]}"
 printf 'dae=suspended\n' >"$proxy_state_path"
 tray_state proxy
 expect "C4 dae suspended → 黄色" "$_tc" "$yellow"
@@ -273,6 +274,7 @@ printf 'sing-box=running\n' >"$proxy_state_path"
 tray_state proxy
 expect "C5 sing-box running → 可见" "$_tv" "1"
 expect "C5b sing-box running → sing-box 图标" "$_ti" "$TRAY_PROXY_ICON_SINGBOX"
+expect "C5c sing-box running → 右键菜单换成 sing-box 的" "$_tm" "${TRAY_MENU[proxy:sing-box]}"
 : >"$proxy_state_path"
 tray_state proxy
 expect "C6 空缓存 (确认都没跑) → 隐藏, 不回退 pgrep" "$_tv" "0"
@@ -289,6 +291,7 @@ printf '#!/bin/sh\n[ "$2" = sing-box ]\n' >"$TMPBIN/pgrep"
 chmod +x "$TMPBIN/pgrep"
 tray_state proxy
 expect "C8 回退探测仅 sing-box → sing-box 图标" "$_ti" "$TRAY_PROXY_ICON_SINGBOX"
+expect "C8b 回退探测仅 sing-box → sing-box 菜单" "$_tm" "${TRAY_MENU[proxy:sing-box]}"
 printf '#!/bin/sh\nexit 1\n' >"$TMPBIN/pgrep"
 chmod +x "$TMPBIN/pgrep"
 d1=$(tray_icon "$TRAY_PROXY_ICON_DAE" "$white")
@@ -498,6 +501,9 @@ expect "I5c 失败不改写已有菜单" "${TRAY_MENU[probe]}" "keep"
 check "I6 左键命令用具名动作 (不再是裸 1)" 'grep -q "TRAY_ACT\[left\]" "$REPO/dwm-tray.sh"'
 check "I7 回调里不再内联菜单字符串" '! grep -qF "_tm=\"" "$REPO/dwm-tray.sh"'
 check "I8 菜单由 tray_state 统一取自 TRAY_MENU" 'grep -qF "TRAY_MENU[\$1]" "$REPO/dwm-tray.sh"'
+expect "I9 proxy 的 sing-box 菜单标签跟右键行为一致" "${TRAY_MENU[proxy:sing-box]}" \
+    "Node selection!\"$cmd\" $ST_PROXY 1|Web UI!\"$cmd\" $ST_PROXY 3"
+check "I10 proxy 按在跑的 daemon 切菜单" 'grep -qF "TRAY_MENU[proxy:sing-box]" "$REPO/dwm-tray.sh"'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

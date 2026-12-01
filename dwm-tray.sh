@@ -223,26 +223,29 @@ _tray_entry() { # <key> <标签> <动作> → $_tray_item (yad 菜单项)
     printf -v _tray_item '%s!"%s" %s %s' "$label" "$_tray_cmd" "${TRAY_ST[$key]}" "${TRAY_ACT[$action]}"
 }
 
-tray_menu() { # <key> <标签> <动作> [<标签> <动作> ...]
-    local key=$1 out="" label action
+tray_menu() { # <key>[:<variant>] <标签> <动作> [<标签> <动作> ...]
+    local name=$1 key=${1%%:*} out="" label action
     shift
     while (($# >= 2)); do
         label=$1 action=$2
         if [ -z "${TRAY_ACT[$action]:-}" ]; then
-            printf 'dwm-tray: unknown action "%s" in menu for %s\n' "$action" "$key" >&2
+            printf 'dwm-tray: unknown action "%s" in menu for %s\n' "$action" "$name" >&2
             return 1
         fi
         _tray_entry "$key" "$label" "$action"
         out+="$_tray_item|"
         shift 2
     done
-    TRAY_MENU[$key]=${out%|}
+    TRAY_MENU[$name]=${out%|}
 }
 
 tray_menu mail "Open Thunderbird" left "Aerc" right
 tray_menu rss "Notify" left "Reader" right
 tray_menu notify "Pop all" left "Notification center" right
 tray_menu proxy "Proxy menu" left "Runtime status" right
+# proxy 的右键菜单跟图标一样按在跑的 daemon 选 (见 tray_state_proxy): dae 的右键
+# 是运行时指标, sing-box 的右键是 Clash 面板, 标签必须与各自行为一致
+tray_menu proxy:sing-box "Node selection" left "Web UI" right
 tray_menu screencast "Screencast menu" left "Stop recording" right
 tray_menu mpd "Open MPD" left "Volume +" scroll-up "Volume -" scroll-down \
     "Stop MPD" middle "rmpc" right
@@ -304,15 +307,17 @@ tray_state_proxy() {
             _tv=1 _tc=$white _tt="dae: ${dae:-unknown}" _ti=$TRAY_PROXY_ICON_DAE
         elif [[ $singbox == running ]]; then
             _tv=1 _tc=$white _tt="sing-box: running" _ti=$TRAY_PROXY_ICON_SINGBOX
+            _tm=${TRAY_MENU[proxy:sing-box]:-$_tm}
         fi
         return 0
     fi
 
-    # 缓存尚未建立 (daemon 未起) → 回退进程探测, 图标按探测到的 daemon 选
+    # 缓存尚未建立 (daemon 未起) → 回退进程探测, 图标与菜单按探测到的 daemon 选
     if pgrep -x dae >/dev/null; then
         _tv=1 _tt="proxy: running" _ti=$TRAY_PROXY_ICON_DAE
     elif pgrep -x sing-box >/dev/null; then
         _tv=1 _tt="proxy: running" _ti=$TRAY_PROXY_ICON_SINGBOX
+        _tm=${TRAY_MENU[proxy:sing-box]:-$_tm}
     fi
 }
 

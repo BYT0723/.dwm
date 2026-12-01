@@ -22,7 +22,7 @@ dwm-status.sh ──sources──► dwm-status-tools.sh ──sources──► 
                                                            utils/notify.sh
                                                            utils/vpsbandwidth.sh
                                                            ──requires─► curl, jq (update_proxy_status_daemon: dae lifecycle + sing-box process)
-dwm-statuscmd.sh ──sources──► utils/notify.sh, utils/vpsbandwidth.sh; ──requires──► curl, jq (ST_PROXY 右键读 dae runtime); ──calls──► xdg-open (sing-box Clash UI)
+dwm-statuscmd.sh ──sources──► utils/notify.sh, utils/vpsbandwidth.sh; ──requires──► curl, jq (ST_PROXY 右键读 dae runtime); ──calls──► xdg-open (sing-box Clash UI), rofi/scripts/{dae,sing-box}.sh (ST_PROXY 左键按在跑的 daemon 分派)
 dwm-tray.sh ──sources──► status-ids.sh, dwm-status-tools.sh, tools/tray-icon.sh; ──requires──► yad (--notification --listen), magick (SVG 光栅化 + 染色, mpd 字形用 `label:`), fc-match/CaskaydiaCove Nerd Font (仅 `glyph:` 源), gtk-update-icon-cache, 当前 icon-theme 的通用名图标 (gsettings → `tray_src` 解析, 沿 Inherits 链) + `assets/docker-symbolic.svg` · `assets/dae.svg` · `assets/sing-box.svg` (proxy 按在跑的 daemon 选图); ──spawns──► 7× yad --notification --name/--class=dwm-tray-<key> (FIFO 常开写端)
 autostart.sh ──sources──► utils/launch.sh; ──launch check──► dwm-tray.sh (systray 图标)
 tools/theme.sh ──sources──► utils/notify.sh, utils/launch.sh, tools/monitor-brightness.sh
@@ -95,7 +95,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 
 | 函数 | 调用者 / 说明 |
 | ---- | ------------- |
-| `tray_state_<key>()` | mail/rss/notify/proxy/screencast/mpd/docker — 只填 `_tv`(0/1) / `_tc`(颜色) / `_tt`(tooltip) / `_ti`(图标源覆盖, 目前只有 proxy 用); 右键菜单不在这里, 统一由 `tray_state` 从 `TRAY_MENU` 取; 数据源全部是 dwm-status daemon 已写好的缓存, **不联网** (dunstctl 仍 `timeout 1`) |
+| `tray_state_<key>()` | mail/rss/notify/proxy/screencast/mpd/docker — 只填 `_tv`(0/1) / `_tc`(颜色) / `_tt`(tooltip) / `_ti`(图标源覆盖, 目前只有 proxy 用); 右键菜单默认由 `tray_state` 从 `TRAY_MENU` 取, 只有 proxy 会按在跑的 daemon 换成 `TRAY_MENU[proxy:sing-box]` 变体; 数据源全部是 dwm-status daemon 已写好的缓存, **不联网** (dunstctl 仍 `timeout 1`) |
 | `tray_state()` | tray_tick — 先重置 `_tv/_tc/_tt/_ti` 并从 `TRAY_MENU[$key]` 填 `_tm`, 再按 key 分派到上面的回调 |
 | `tray_icon()` | 见 tools/tray-icon.sh — 返回图标名 |
 | `tray_spawn()` | main / tray_ensure — `mkfifo` + `exec {fd}<>fifo` 常开写端, 起 `yad --notification --listen --no-middle --hidden`, 子进程 `{fd}>&- 9>&-`; **左键** = 启动参数 `--command` 调 `dwm-statuscmd.sh <ST_ID> $TRAY_ACT[left]` |
@@ -109,7 +109,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `tray_theme_dirs()` / `tray_theme_find()` | tray_src — 按 `index.theme` 的 `Directories=` 找图 (目标尺寸 > 16px/`scalable`/`symbolic` > 其余), 名字先试本体再试 `<名字>-symbolic` |
 | `tray_src()` | 加载期 (TRAY_ICON 赋值时) — `<名字[,备选名...]>[@<尺寸>]` → 图标文件: 当前主题 → Inherits 链, 每个名字按顺序试; 找不到打 stderr 并返回 1 (调用方得到空串 → 该图标不推送) |
 | `_tray_esc()` | mpd tooltip — 转义 `& < >` (yad tooltip 走 Pango markup) |
-| `tray_menu()` | 加载期 (`tray_menu <key> ...` 声明) — 把 `标签 动作` 对构建成 yad 的 `menu:` 多行格式 (每行 `标签!"dwm-statuscmd.sh" ST_ID 码`, `|` 分隔) 存进 `TRAY_MENU[key]`; 动作名 → 码查 `TRAY_ACT`, 未知动作打 stderr 返回 1 (菜单保持原值) |
+| `tray_menu()` | 加载期 (`tray_menu <key>[:<variant>] ...` 声明) — 把 `标签 动作` 对构建成 yad 的 `menu:` 多行格式 (每行 `标签!"dwm-statuscmd.sh" ST_ID 码`, `|` 分隔) 存进 `TRAY_MENU[<key>[:<variant>]]` (ST_ID 仍按冒号前的 key 查); 动作名 → 码查 `TRAY_ACT`, 未知动作打 stderr 返回 1 (菜单保持原值) |
 | `_tray_entry()` | tray_menu — 单个菜单项构建 (printf -v 零 fork) |
 | `main()` | 顶层 (`DWM_TRAY_NO_DAEMON=1` 时跳过) — flock 单实例 → prewarm → spawn → 0.5s 等 dock → tick 循环 |
 
@@ -129,6 +129,8 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 
 | 函数 | 调用者 |
 | ---- | ------ |
+| `_proxy_daemon()` | _proxy_left_click / _proxy_right_click — 在跑的代理 → `dae` / `sing-box` / 空; `pgrep -x`, dae 优先 (与 module.sh `proxy_daemon`、托盘图标同一序) |
+| `_proxy_left_click()` | `[$ST_PROXY,$left]` — dae → `rofi/scripts/dae.sh`; sing-box → `rofi/scripts/sing-box.sh`; 都不在 → 通知 `dae / sing-box not running` |
 | `_proxy_right_click()` | `[$ST_PROXY,$right]` — dae 进程在 → `_dae_runtime_status`; 否则 sing-box 在 → `xdg-open http://127.0.0.1:9090/ui`; 都不在 → 通知 `dae / sing-box not running` |
 | `_dae_runtime_status()` | _proxy_right_click — `GET $DAE_API/api/v1/runtime`, 通知 `state / uptime / connections(tcp,udp) / rate / total / cpu`; `DAE_API`/`DAE_API_SECRET` 可覆盖 API 与 token; 不可达/非 JSON 时通知错误 |
 | `_proxy_fmt_bytes()` / `_proxy_fmt_uptime()` | _dae_runtime_status — 字节 (B/KiB/MiB…) 与 uptime 人读格式化 |
@@ -709,7 +711,8 @@ dwm-status.sh
 
 dwm-statuscmd.sh (状态栏点击)
   → volume.sh / brightness.sh / calendar.sh / mpd.sh / dae.sh / notification.sh / ... (按模块)
-    └─ ST_PROXY 左键: pgrep -x dae && rofi/scripts/dae.sh (只认 dae); 右键: _proxy_right_click (dae 运行时指标 / sing-box Clash UI)
+    └─ ST_PROXY 左键: _proxy_left_click (dae → dae.sh / sing-box → sing-box.sh / 都不在 → 通知);
+       右键: _proxy_right_click (dae 运行时指标 / sing-box Clash UI)
 ```
 
 ### rofi 启动器链路
@@ -857,7 +860,7 @@ calendar-lunar|󰃚|Lunar Calendar|
 - **docker 剪影被裁已修复 (viewBox 偏移算错)**: `assets/docker-symbolic.svg` 首版 viewBox 写成 `15 13 48 48` —— 那是"未去掉外层 `translate(11,11)`"坐标系里的包围盒, 而文件里实际只保留了内层 `translate(5.38,10.06)`, 于是整块往右下位移, 鲸鱼头部/集装箱被切掉。现改为 `2.65 0 52 52` (按实测包围盒 x 4.5..52.8 / y 8.5..43.5 居中, 四周留 1.85 单位边距, 避免缩放取整再切边)。
 - **图标偏大时可以按尺寸挑源 (`名字@22`)**: `tray_src` 支持 `notifications@22` 这种写法 (@ 的作用域是整个 spec), 选该主题里 22px 目录的文件, 缩到 16px 后笔画更细。**notify 就是这个情况**: WhiteSur/Papirus 的 16px 铃铛实测 14x16, 而信封 16x12, 视觉上大一圈, 故用 `notifications@22` (12x13)。其余图标仍取 16px 目录; 不要引入 per-icon 缩放参数。
 - **proxy 图标跟随实际在跑的 daemon**: 托盘 proxy 与 `module.sh` 的 Proxy 入口同一优先级 (dae > sing-box), 所以图标也用各自 logo (`assets/dae.svg` / `assets/sing-box.svg`), 不再用通用的盾牌。`tray_state_proxy` 额外填 `_ti` (图标源覆盖), `tray_tick`/`tray_prewarm` 用 `${_ti:-${TRAY_ICON[$key]}}`, 且 `_ti` 进状态比较键 (换 daemon 即重推)。prewarm 必须覆盖两个 logo × 两个颜色 (`TRAY_ICON_VARIANTS[proxy]`), 否则首次切换会触发 hicolor 刷新。两图都是彩色品牌稿, 按 `tray_icon` 的规则**不染色** (保持原色), 因此 proxy 不再用图标颜色区分 running/suspended —— dae suspended 只体现在 tooltip (`dae: suspended`) 与右键菜单, 图标本身与 running 相同。**字符串必须三处一致**: `raw:` 前缀写在 `TRAY_PROXY_ICON_DAE/SINGBOX` 变量里, `TRAY_ICON` / `_ti` / prewarm 变体共用同一个值; 曾只给 `TRAY_ICON` 加前缀, tick 时 `_ti` 是裸路径 → 渲染出 prewarm 没预热过的文件, yad 正在 dock 拿不到图, 表现为 proxy 图标直接不显示 (GTK 图标缓存刷新与 dock 握手都不保证). 回归测试 `tests/dwm-tray_test.sh` C3b/C4b/C5b/C6b/C7b/C8/C9/C10-C12 (C10/C11 断言 `_ti` 必须命中 prewarm 列表)。
-- **点击与菜单的配置集中在一处**: 原先每个 `tray_state_<key>` 里内联 `_tm="标签!\"$cmd\" $ST_X 1|..."`, 动作码 (`1`/`3`/`4`/`5`) 裸写、左键又在 `tray_spawn` 里单独写一个 `1`, 看代码要先反查 `dwm-statuscmd.sh` 才能读懂。现在: `TRAY_ACT` 给动作码起名 (left/middle/right/scroll-*), `tray_menu <key> <标签> <动作> ...` 在脚本顶部声明菜单, 加载期构建一次进 `TRAY_MENU`, `tray_state` 统一填 `_tm`; 左键用 `${TRAY_ACT[left]}`, 菜单里不再出现裸数字。回归测试 `tests/dwm-tray_test.sh` I1-I8 (I5 未知动作必须报错且不改写菜单; I7 静态守卫: 回调里不得再出现 `_tm="`)。
+- **点击与菜单的配置集中在一处**: 原先每个 `tray_state_<key>` 里内联 `_tm="标签!\"$cmd\" $ST_X 1|..."`, 动作码 (`1`/`3`/`4`/`5`) 裸写、左键又在 `tray_spawn` 里单独写一个 `1`, 看代码要先反查 `dwm-statuscmd.sh` 才能读懂。现在: `TRAY_ACT` 给动作码起名 (left/middle/right/scroll-*), `tray_menu <key> <标签> <动作> ...` 在脚本顶部声明菜单, 加载期构建一次进 `TRAY_MENU`, `tray_state` 统一填 `_tm` (key 可带 `:<variant>` 后缀让同一 indicator 有多套文案, 如 proxy 的 `proxy:sing-box`); 左键用 `${TRAY_ACT[left]}`, 菜单里不再出现裸数字。回归测试 `tests/dwm-tray_test.sh` I1-I10 (I5 未知动作必须报错且不改写菜单; I7 静态守卫: 回调里不得再出现 `_tm="`; I9/I10 proxy 变体菜单)。
 - **图标跟随当前 icon-theme, 名字用 freedesktop 通用名**: 主题由 `gsettings get … icon-theme` 决定 (= theme.sh 设的那个), 沿 `index.theme` 的 `Directories=` 与 `Inherits=` 链解析, 所以换主题/换发行版/主题装在 `~/.local/share/icons` 都不会掉图。**尽量用通用名而不是 Papirus 专有名**: 专有名 (`applications-email-panel` / `firewall-applet-shields_up` 等) 在别的主题里常常同名但不同画 (WhiteSur 里前者是回形针、后者是两个色块), 还会整类缺失; 现用 `mail-unread` / `application-rss+xml` / `notifications` / `media-record` 并带备选 (`a,b,c`), 每个名字再自动试 `<名字>-symbolic`。品牌图标 (dae / sing-box / docker) 不跟主题, 用仓库 `assets/`。**坑**: bash 默认 IFS 不含 `:`, 拆 `XDG_DATA_DIRS` 必须 `local IFS=:`; 反过来, 若在函数里把 IFS 临时设成 `,`, 再调用按空格分词的嵌套函数会失效 (曾导致整串目录当一个路径) —— 用完要恢复。回归测试 `tests/dwm-tray_test.sh` A21-A29。
 - **FIFO 写端必须常开**: 写端关闭 → yad 收 EOF 退出; 无读端的 `printf >fifo` 会阻塞 daemon。用 `exec {fd}<>fifo` (read-write) 常开, 每条消息只写 fd; 重生时先关旧 fd。
 - **TERM 只 cleanup 不 exit 会导致杀不掉旧实例**: 首版 `trap tray_cleanup TERM` 执行完继续跑循环 (还占 flock), `launch restart` 拉起的新实例秒退; 现 `trap 'tray_cleanup; exit 0' TERM INT HUP`。回归 H 组。
@@ -944,7 +947,7 @@ calendar-lunar|󰃚|Lunar Calendar|
 - **CLI `dae reload/suspend` 需要 root** (实测直接弹 sudo); 菜单的 Suspend/Resume 走 `POST /operations/*` + `GET /operations/{id}` 轮询, 无需 sudo。API 操作是异步 202, 失败原因取 `.error.message`。
 - **主菜单组行不显示当前节点**: 只留 `组名 / policy / 延迟`; 节点多时 `成员 / 成员` 会把行拉长且长度不可控, 当前选中节点改在进入组后的成员子菜单看 (`✓`/`~`)。回归测试 `tests/dae_test.sh` A3b。
 - **dae suspend 后进程仍在, print_proxy 不能只看 pgrep**: `dae suspend` 进入 no-load (不再代理) 但 daemon 进程与 API 都在, 旧 `print_proxy` 只 `pgrep -x dae` 仍显示白色, 无法区分。现 `update_proxy_status_daemon` 每 2s 原子写 `/tmp/dwm-status/proxy-state` (`dae=running|suspended|unknown`, `sing-box=running`): dae 状态取 `GET /api/v1/runtime` 的 `lifecycle.state` (读不到写 `unknown`), sing-box 只按进程存续 (无挂起状态)。`print_proxy` 只读缓存: dae suspended 黄; 否则 dae running/unknown 或 sing-box running 白; 缓存存在但两行都没有 → 不显示; 文件不存在才回退旧 pgrep 行为。`panes()` **不联网**。`DAE_API`/`DAE_API_SECRET` 可覆盖 API 地址与 token。回归测试 `tests/status-proxy-state_test.sh` (A/B/C/D 组)
-- **ST_PROXY 左键只认 dae**: 原先 `(pgrep -x sing-box && sing-box.sh)` 改为 `(pgrep -x dae && dae.sh)`, 不回落 sing-box。右键按运行者分流: **dae 在跑 → `_dae_runtime_status` 通知 `/api/v1/runtime` 指标** (state/uptime/connections/rate/total/cpu); 否则 sing-box 在跑 → 仍打开 Clash UI; 都不在 → 通知 not running。`print_proxy` 读 `proxy-state` 缓存区分 running/suspended (见上条)。回归测试 `tests/dae_test.sh` + `tests/statuscmd-proxy-status_test.sh`。
+- **ST_PROXY 左右键都按在跑的 daemon 分派**: `_proxy_daemon` (`pgrep -x`, dae 优先, 同 module.sh) 是托盘图标、左键、右键三者的唯一依据。左键 `_proxy_left_click`: dae → `rofi/scripts/dae.sh`, sing-box → `rofi/scripts/sing-box.sh`, 都不在 → 通知。右键 `_proxy_right_click`: **dae 在跑 → `_dae_runtime_status` 通知 `/api/v1/runtime` 指标** (state/uptime/connections/rate/total/cpu); sing-box 在跑 → 打开 Clash UI; 都不在 → 通知 not running。左键曾硬编码 `(pgrep -x dae && dae.sh)`, 只用 sing-box 时点击完全空操作 (图标却已换成 sing-box) —— 现由函数分派。托盘右键菜单同样按 daemon 切: dae 用 `Proxy menu`/`Runtime status`, sing-box 用 `proxy:sing-box` 变体 `Node selection`/`Web UI` (`tray_state_proxy` 填 `_tm`; 菜单文案必须与 `_proxy_right_click` 的行为一致)。`print_proxy` 读 `proxy-state` 缓存区分 running/suspended (见上条)。回归测试 `tests/dae_test.sh` + `tests/statuscmd-proxy-status_test.sh` (A/B/C/D/E/F) + `tests/dwm-tray_test.sh` C3c/C5c/C8b/I9/I10。
 
 ### Steam Workshop
 

@@ -193,14 +193,28 @@ _dae_runtime_status() {
     _proxy_notify "dae Runtime" "$msg"
 }
 
-_proxy_right_click() {
+_proxy_daemon() { # 在跑的代理 → dae / sing-box / 空 (dae 优先, 同 module.sh)
     if pgrep -x dae >/dev/null; then
-        _dae_runtime_status
+        printf 'dae\n'
     elif pgrep -x sing-box >/dev/null; then
-        xdg-open "http://127.0.0.1:9090/ui"
-    else
-        _proxy_notify "Proxy" "dae / sing-box not running"
+        printf 'sing-box\n'
     fi
+}
+
+_proxy_left_click() {
+    case "$(_proxy_daemon)" in
+    dae) "$ROFI_SCRIPT_DIR/dae.sh" ;;
+    sing-box) "$ROFI_SCRIPT_DIR/sing-box.sh" ;;
+    *) _proxy_notify "Proxy" "dae / sing-box not running" ;;
+    esac
+}
+
+_proxy_right_click() {
+    case "$(_proxy_daemon)" in
+    dae) _dae_runtime_status ;;
+    sing-box) xdg-open "http://127.0.0.1:9090/ui" ;;
+    *) _proxy_notify "Proxy" "dae / sing-box not running" ;;
+    esac
 }
 
 _docker_monitor() {
@@ -265,7 +279,7 @@ declare -A actions=(
     [$ST_MAIL,$right]=_mail_aerc
     [$ST_RSS,$left]=_rss_notify
     [$ST_RSS,$right]=_rss_launch
-    [$ST_PROXY,$left]='(pgrep -x dae && "$ROFI_SCRIPT_DIR/dae.sh")'
+    [$ST_PROXY,$left]=_proxy_left_click
     [$ST_PROXY,$right]=_proxy_right_click
     [$ST_NOTIFY,$left]='(n=$(dunstctl count history); while ((n-- > 0)); do dunstctl history-pop; done)'
     [$ST_NOTIFY,$right]='"$ROFI_SCRIPT_DIR/notification.sh"'

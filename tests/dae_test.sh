@@ -6,7 +6,7 @@
 #   C. PUT selection 请求体固定 {member_id, network:"both"}; DELETE 带 network=both
 #   D. suspend/resume 按 lifecycle.state 选择 operation, 并轮询到 succeeded
 #   E. API 失败: 非 2xx 的 error.message 带进 API_ERR; 连不上也返回非 0
-#   F. 静态守卫: ST_PROXY 左键只认 dae (不回落 sing-box)
+#   F. 静态守卫: ST_PROXY 左键走 _proxy_left_click (按 daemon 分派, 不再硬编码 dae)
 #
 # 运行: bash tests/dae_test.sh
 
@@ -178,10 +178,12 @@ unset MOCK_FAIL
 
 # ---------------- F: static wiring ----------------
 
-check "F1 ST_PROXY 左键走 dae.sh" \
-    'grep -q "\[\$ST_PROXY,\$left\]=.*dae.sh" "$STATUSCMD"'
-check "F2 左键不再回落 sing-box" \
-    '! grep -q "\[\$ST_PROXY,\$left\]=.*sing-box" "$STATUSCMD"'
+check "F1 ST_PROXY 左键走 _proxy_left_click" \
+    'grep -q "\[\$ST_PROXY,\$left\]=_proxy_left_click" "$STATUSCMD"'
+check "F2 左键按 daemon 分派 (dae 优先, 回落 sing-box)" \
+    "grep -qF 'sing-box) \"\$ROFI_SCRIPT_DIR/sing-box.sh\"' \"\$STATUSCMD\""
+check "F3 左键不再硬编码 dae" \
+    '! grep -q "\[\$ST_PROXY,\$left\]=.*pgrep -x dae" "$STATUSCMD"'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))
