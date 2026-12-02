@@ -76,6 +76,17 @@ OSD_CONFIG_PATH=/org/osdlyrics/Config
 OSD_CONFIG_IFACE=org.osdlyrics.Config
 OSD_CONFIG_KEY=General/display-mode-osd
 
+# osdlyrics 0.6.1 没有「指定播放器」的接口: daemon 启动时遍历各 PlayerProxy 的
+# ListActivePlayers(), 取第一个能连上的 MPRIS2 名字。Firefox/WebKit 的 MPRIS 名字
+# 常排在 org.mpris.MediaPlayer2.mpd 前面, 于是歌词一直跟着浏览器走; busctl 也没有
+# SetCurrentPlayer 可调。
+# 这里用 xdg-dbus-proxy 给 Mpris2 代理一个过滤视图 (只放 MPD + DBus), 并让它
+# 把 org.osdlyrics.PlayerProxy.Mpris2 抢到自己名下: daemon 只能从 Mpris2 代理
+# 看到 mpd; GUI/Config/托盘仍留在真实 session bus 上。
+OSD_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}/dwm"
+OSD_MPRIS2_PROXY=org.osdlyrics.PlayerProxy.Mpris2
+OSD_MPRIS2_SCRIPT=/usr/lib/osdlyrics/players/mpris2/mpris2.py
+
 _osd_running() { pgrep -x osdlyrics >/dev/null 2>&1; }
 
 _osd_on() {
@@ -91,6 +102,85 @@ _osd_set() { # true|false
     busctl --user call --timeout=1 \
         "$OSD_CONFIG_SERVICE" "$OSD_CONFIG_PATH" "$OSD_CONFIG_IFACE" \
         SetBool sb "$OSD_CONFIG_KEY" "$1" >/dev/null 2>&1
+}
+
+# 当前 daemon 连的是不是 mpd (只在 osdlyrics 已运行时调用, 避免激活 daemon)
+_osd_player_is_mpd() {
+    busctl --user call --timeout=1 \
+        org.osdlyrics.Daemon /org/osdlyrics/Player \
+        org.osdlyrics.Player GetCurrentPlayer 2>/dev/null |
+        grep -qi '"name" s "mpd"'
+}
+
+# 启动「过滤 Mpris2 代理 + osdlyrics」。失败时调用方回退到普通启动。
+# 代理必须在 daemon 之前占住 org.osdlyrics.PlayerProxy.Mpris2, 否则 daemon 会
+# 激活系统自带的 Mpris2 代理 (能看到 Firefox)。
+_osd_start_filtered() {
+    command -v xdg-dbus-proxy >/dev/null 2>&1 || return 1
+    [[ -f "$OSD_MPRIS2_SCRIPT" ]] || return 1
+    mkdir -p "$OSD_RUNTIME_DIR" 2>/dev/null || return 1
+    chmod 700 "$OSD_RUNTIME_DIR" 2>/dev/null
+
+    local sock="$OSD_RUNTIME_DIR/osdlyrics-mpris2.$$.sock"
+    local real="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+    local i p
+    rm -f "$sock" 2>/dev/null
+    # 清理硬杀/异常退出残留的 Mpris2 代理 + xdg-dbus-proxy + socket
+    pkill -f "/usr/bin/python3 $OSD_MPRIS2_SCRIPT" 2>/dev/null
+    for p in $(pgrep -f "^xdg-dbus-proxy .*$OSD_RUNTIME_DIR/osdlyrics-mpris2\." 2>/dev/null); do
+        kill "$p" 2>/dev/null
+    done
+    rm -f "$OSD_RUNTIME_DIR"/osdlyrics-mpris2.*.sock 2>/dev/null
+    for ((i = 0; i < 10; i++)); do
+        busctl --user --auto-start=no status "$OSD_MPRIS2_PROXY" >/dev/null 2>&1 || break
+        sleep 0.1
+    done
+
+    # $1=真实 session bus 地址 $2=过滤代理 socket $3=Mpris2 代理脚本
+    setsid -f bash -c '
+        xdg-dbus-proxy "$1" "$2" --filter \
+            --talk=org.freedesktop.DBus \
+            --talk=org.mpris.MediaPlayer2.mpd \
+            --own=org.osdlyrics.PlayerProxy.Mpris2 >/dev/null 2>&1 &
+        proxy_pid=$!
+        DBUS_SESSION_BUS_ADDRESS="unix:path=$2" /usr/bin/python3 "$3" -w "" \
+            >/dev/null 2>&1 &
+        mpris_pid=$!
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            busctl --user --auto-start=no status org.osdlyrics.PlayerProxy.Mpris2 \
+                >/dev/null 2>&1 && break
+            sleep 0.1
+        done
+        osdlyrics >/dev/null 2>&1
+        kill "$mpris_pid" "$proxy_pid" 2>/dev/null
+        rm -f "$2"
+    ' _ "$real" "$sock" "$OSD_MPRIS2_SCRIPT"
+    return 0
+}
+
+# 关掉旧实例, 并等 Daemon/Mpris2 代理名释放 (supervisor 会收掉代理; 兜底 pkill)
+_osd_stop() {
+    local i
+    # 先让旧 daemon 退出, 避免新 GUI 连回仍连着 Firefox 的旧实例
+    busctl --user --auto-start=no status org.osdlyrics.Daemon >/dev/null 2>&1 &&
+        busctl --user call --timeout=1 org.osdlyrics.Daemon /org/osdlyrics/Daemon \
+            org.osdlyrics.Daemon Quit >/dev/null 2>&1
+    pkill -x osdlyrics 2>/dev/null
+    for ((i = 0; i < 30; i++)); do
+        pgrep -x osdlyrics >/dev/null 2>&1 || break
+        sleep 0.1
+    done
+    pkill -9 -x osdlyrics 2>/dev/null
+    for ((i = 0; i < 30; i++)); do
+        busctl --user --auto-start=no status org.osdlyrics.Daemon >/dev/null 2>&1 || break
+        sleep 0.1
+    done
+    for ((i = 0; i < 30; i++)); do
+        busctl --user --auto-start=no status "$OSD_MPRIS2_PROXY" >/dev/null 2>&1 || break
+        sleep 0.1
+    done
+    pkill -f "/usr/bin/python3 $OSD_MPRIS2_SCRIPT" 2>/dev/null
+    return 0
 }
 
 # 单独启动的 Config 服务会随 Daemon bus name 消失而退出: 冷启动时若先 SetBool,
@@ -291,19 +381,26 @@ handle_random() { mpc -q random; }
 handle_single() { mpc -q single; }
 
 # 运行中 → 翻转 config, 应用自行隐藏/重建 OSD 窗口 (应用留在托盘);
-# 未运行 → 先拉起, 等 Daemon 就绪后再开启 OSD (冷启动先写配置会丢, 见 _osd_wait_daemon)
+# 未运行 → 先拉起, 等 Daemon 就绪后再开启 OSD (冷启动先写配置会丢, 见 _osd_wait_daemon)。
+# 打开 OSD 时若当前连的不是 mpd (Firefox/WebKit 抢占), 重启到只暴露 mpd 的过滤代理。
 handle_osd_lyrics() {
     if ! _osd_running; then
         if ! command -v osdlyrics >/dev/null 2>&1; then
             notify-send -c tools -i dialog-error "OSD Lyrics" "osdlyrics not found. Please install osdlyrics"
             return
         fi
-        setsid -f osdlyrics >/dev/null 2>&1
+        _osd_start_filtered || setsid -f osdlyrics >/dev/null 2>&1
         _osd_wait_daemon && _osd_set true
         return
     fi
     local want=true
     _osd_on && want=false
+    if [[ "$want" == true ]] && ! _osd_player_is_mpd; then
+        _osd_stop
+        _osd_start_filtered || setsid -f osdlyrics >/dev/null 2>&1
+        _osd_wait_daemon && _osd_set true
+        return
+    fi
     _osd_set "$want" || notify-send -c tools -i dialog-error "OSD Lyrics" "Failed to toggle OSD lyrics"
 }
 

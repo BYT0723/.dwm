@@ -21,7 +21,8 @@ assert_cond() { # msg cond
 export HOME="$TEST_DIR/home"
 export XDG_CONFIG_HOME="$TEST_DIR/config"
 export XDG_CACHE_HOME="$TEST_DIR/cache"
-mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+export XDG_RUNTIME_DIR="$TEST_DIR/run"
+mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
 
 # ---- mock ROFI_DIR 结构 ----
 MOCK_ROFI="$TEST_DIR/rofi"
@@ -49,6 +50,8 @@ export SETSID_LOG="$TEST_DIR/setsid.log"
 export NOTIFY_LOG="$TEST_DIR/notify.log"
 export EVENT_LOG="$TEST_DIR/event.log"
 export STATUS_COUNT="$TEST_DIR/status.count"
+export PKILL_LOG="$TEST_DIR/pkill.log"
+export MOCK_OSD_STOPPED="$TEST_DIR/osd-stopped"
 
 # mpc: 固定状态; %file% 为空 → 不触发封面拉取
 cat >"$FAKE_BIN/mpc" <<'EOF'
@@ -66,17 +69,41 @@ case "$*" in
 esac
 EOF
 
-# 进程存在性由测试变量驱动
+# 进程存在性由测试变量驱动; pkill 后置 stopped 标记, 避免 _osd_stop 真的等 3s
 cat >"$FAKE_BIN/pgrep" <<'EOF'
 #!/usr/bin/env bash
-[[ "${MOCK_OSD_RUNNING:-0}" == "1" ]]
+[[ "${1:-}" == "-x" && "${2:-}" == "osdlyrics" ]] || exit 1
+[[ "${MOCK_OSD_RUNNING:-0}" == "1" && ! -f "${MOCK_OSD_STOPPED:-/nonexistent}" ]]
 EOF
+
+# 禁止测试调用真实 pkill (不能碰用户正在跑的 osdlyrics)
+cat >"$FAKE_BIN/pkill" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${PKILL_LOG:-/dev/null}"
+case "$*" in
+*-x\ osdlyrics* | *-9\ -x\ osdlyrics*) : >"${MOCK_OSD_STOPPED:-/dev/null}" ;;
+esac
+exit 0
+EOF
+
+# xdg-dbus-proxy 只用于 command -v 检查; supervisor 由 setsid mock 截住
+printf '#!/usr/bin/env bash\nexit 0\n' >"$FAKE_BIN/xdg-dbus-proxy"
+# Mpris2 代理脚本桩 (被测脚本只检查存在性; 真正执行在 setsid supervisor 里, 测试不跑)
+MPRIS2_STUB="$TEST_DIR/mpris2.py"
+: >"$MPRIS2_STUB"
 
 # D-Bus Config 服务: GetBool 返回 MOCK_OSD_STATE; status 按次数模拟 Daemon 就绪
 cat >"$FAKE_BIN/busctl" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$BUSCTL_LOG"
 if [[ "$*" == *" status "* ]]; then
+    if [[ "$*" == *"org.osdlyrics.Daemon"* && -f "${MOCK_OSD_STOPPED:-/nonexistent}" ]]; then
+        exit 1
+    fi
+    if [[ "$*" == *"PlayerProxy.Mpris2"* ]]; then
+        [[ "${MOCK_MPRIS2_OWNED:-0}" == "1" ]]
+        exit
+    fi
     printf 'status\n' >>"$EVENT_LOG"
     n=$(cat "$STATUS_COUNT" 2>/dev/null || echo 0)
     n=$((n + 1))
@@ -92,6 +119,10 @@ case "$*" in
     printf '%s\n' "$*" >>"$SET_LOG"
     printf 'set %s\n' "${!#}" >>"$EVENT_LOG"
     [[ "${MOCK_BUSCTL_FAIL:-0}" == "1" ]] && exit 1
+    ;;
+*" GetCurrentPlayer"*)
+    printf 'ba{sv} true 5 "name" s "%s" "appname" s "" "binname" s "" "cmd" s "" "icon" s "%s"\n' \
+        "${MOCK_CURRENT_PLAYER:-mpd}" "${MOCK_CURRENT_PLAYER:-mpd}"
     ;;
 esac
 exit 0
@@ -111,8 +142,12 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$FAKE_BIN/mpdris2-rs"
 chmod +x "$FAKE_BIN"/*
 
 export PATH="$FAKE_BIN:$PATH"
-# shellcheck disable=SC2068
-source "$MOCK_ROFI/scripts/mpd.sh" 2>/dev/null
+source_mpd() {
+    # shellcheck disable=SC1090
+    source "$MOCK_ROFI/scripts/mpd.sh" 2>/dev/null
+    OSD_MPRIS2_SCRIPT="$MPRIS2_STUB"
+}
+source_mpd
 
 # ---- 1. 状态读取 ----
 export MOCK_OSD_RUNNING=1 MOCK_OSD_STATE=true
@@ -129,12 +164,12 @@ assert_cond "状态: 进程未运行 → 不调用 busctl" "! grep -q 'GetBool' 
 
 # ---- 2. 菜单高亮 ----
 export MOCK_OSD_RUNNING=1 MOCK_OSD_STATE=true
-source "$MOCK_ROFI/scripts/mpd.sh" 2>/dev/null
+source_mpd
 assert_cond "菜单: OSD 开 → active 含索引 7" "[[ \",\$MODULE_ACTIVE,\" == *',7,'* ]]"
 assert_cond "菜单: OSD 关 → urgent 不含索引 7" "[[ \",\$MODULE_URGENT,\" != *',7,'* ]]"
 
 export MOCK_OSD_STATE=false
-source "$MOCK_ROFI/scripts/mpd.sh" 2>/dev/null
+source_mpd
 assert_cond "菜单: OSD 关 → active 不含索引 7" "[[ \",\$MODULE_ACTIVE,\" != *',7,'* ]]"
 assert_cond "菜单: OSD 关 → 不高亮 (普通态)" "[[ \",\$MODULE_URGENT,\" != *',7,'* ]]"
 
@@ -163,7 +198,50 @@ assert_cond "handler: SetBool 在启动之后" \
     "[[ \"\$(head -1 \"\$EVENT_LOG\")\" == setsid* ]] && [[ \"\$(tail -1 \"\$EVENT_LOG\")\" == 'set true' ]]"
 export MOCK_DAEMON_READY_AFTER=1
 
+# ---- 4b. 过滤 Mpris2 代理: 启动时只让 daemon 看到 mpd ----
+reset_osd() {
+    rm -f "$XDG_RUNTIME_DIR/dwm"/*.sock "$MOCK_OSD_STOPPED"
+    : >"$SET_LOG" : >"$SETSID_LOG" : >"$EVENT_LOG"
+    : >"$STATUS_COUNT" : >"$BUSCTL_LOG" : >"$PKILL_LOG"
+}
+reset_osd
+export MOCK_OSD_RUNNING=0 MOCK_OSD_STATE=false MOCK_DAEMON_READY_AFTER=1
+handle_osd_lyrics
+assert_cond "filtered: supervisor 拉起 xdg-dbus-proxy" "grep -q 'xdg-dbus-proxy' \"\$SETSID_LOG\""
+assert_cond "filtered: supervisor 拉起 Mpris2 代理" "grep -qF \"\$MPRIS2_STUB\" \"\$SETSID_LOG\""
+assert_cond "filtered: supervisor 拉起 osdlyrics" "grep -q 'osdlyrics' \"\$SETSID_LOG\""
+assert_cond "filtered: SetBool true" "grep -q 'SetBool sb General/display-mode-osd true' \"\$SET_LOG\""
+
+# ---- 4c. 运行中但当前是 firefox → 重启到过滤代理 ----
+reset_osd
+export MOCK_OSD_RUNNING=1 MOCK_OSD_STATE=false MOCK_CURRENT_PLAYER=firefox MOCK_DAEMON_READY_AFTER=1
+handle_osd_lyrics
+assert_cond "firefox: 先 pkill 旧实例" "grep -q -- '-x osdlyrics' \"\$PKILL_LOG\""
+assert_cond "firefox: pkill 代理带 python3 前缀 (不误杀 supervisor)" "grep -q -- '-f /usr/bin/python3 ' \"\$PKILL_LOG\""
+assert_cond "firefox: 重启到过滤代理" "grep -q 'xdg-dbus-proxy' \"\$SETSID_LOG\""
+assert_cond "firefox: 新实例 Mpris2 代理" "grep -qF \"\$MPRIS2_STUB\" \"\$SETSID_LOG\""
+
+# ---- 4d. 已经是 mpd → 只翻转, 不重启 ----
+reset_osd
+export MOCK_OSD_RUNNING=1 MOCK_OSD_STATE=false MOCK_CURRENT_PLAYER=mpd
+handle_osd_lyrics
+assert_cond "mpd: 不 pkill" "! grep -q -- '-x osdlyrics' \"\$PKILL_LOG\""
+assert_cond "mpd: 直接 SetBool true" "grep -q 'SetBool sb General/display-mode-osd true' \"\$SET_LOG\""
+assert_cond "mpd: 不重启代理" "! grep -q 'xdg-dbus-proxy' \"\$SETSID_LOG\""
+
+# ---- 4e. 过滤代理不可用 → 回退普通启动 ----
+reset_osd
+export MOCK_OSD_RUNNING=0 MOCK_OSD_STATE=false MOCK_DAEMON_READY_AFTER=1
+OSD_MPRIS2_SCRIPT="$TEST_DIR/missing-mpris2.py"
+handle_osd_lyrics
+assert_cond "fallback: 缺 Mpris2 脚本 → 普通启动" "! grep -q 'xdg-dbus-proxy' \"\$SETSID_LOG\" && grep -q 'osdlyrics' \"\$SETSID_LOG\""
+OSD_MPRIS2_SCRIPT="$MPRIS2_STUB"
+
+export MOCK_CURRENT_PLAYER=mpd
+
 # ---- 5. 失败路径 ----
+rm -f "$MOCK_OSD_STOPPED" "$XDG_RUNTIME_DIR/dwm"/*.sock
+: >"$STATUS_COUNT"
 export MOCK_OSD_RUNNING=1 MOCK_OSD_STATE=true MOCK_BUSCTL_FAIL=1
 : >"$NOTIFY_LOG"
 handle_osd_lyrics
