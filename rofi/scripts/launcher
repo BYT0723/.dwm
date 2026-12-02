@@ -2,7 +2,7 @@
 
 # $1 = <type>-<style>，如 1-2 → launchers/type-1/style-2.rasi
 # 缺失/非法/样式文件不存在时静默回退默认 type-2/style-1
-dir="$HOME/.dwm/rofi/launchers/type-1"
+dir="$HOME/.dwm/rofi/launchers/type-2"
 theme='style-1'
 if [[ "$1" =~ ^([0-9]+)-([0-9]+)$ ]]; then
     cand_dir="$HOME/.dwm/rofi/launchers/type-${BASH_REMATCH[1]}"

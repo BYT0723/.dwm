@@ -128,6 +128,9 @@ unset I3LOCK_HOLD
 for s in s_internal s_fosi easyeffects_sink; do echo no >"$MUTE_DIR/$s"; done
 echo playing >"$MPD_FILE"
 export I3LOCK_HOLD=5
+# 渲染恢复走 _xw_cont_tree (SIGSTOP 整棵 xwallpaperd 进程树), 用 spy 断言
+# 调起即可, 不依赖 pgrep/ps 的真实进程存在。
+_xw_cont_tree() { printf '_xw_cont_tree\n' >>"$LOG"; }
 ( lock ) &
 lpid=$!
 sleep 1.5
@@ -136,7 +139,7 @@ kill -TERM "$lpid"
 sleep 1
 check "F2: SIGTERM 后恢复静音" '[ "$(mute_of s_internal)" = no ] && [ "$(mute_of s_fosi)" = no ]'
 check "F3: SIGTERM 后收回 DPMS" 'grep -qE "^xset dpms 0 0 0$" "$LOG"'
-check "F4: SIGTERM 后恢复 xwallpaperd 渲染" 'grep -qE "^pkill -CONT -x xwallpaperd$" "$LOG"'
+check "F4: SIGTERM 后恢复 xwallpaperd 渲染" 'grep -qE "^_xw_cont_tree$" "$LOG"'
 check "F5: mpd 只 toggle 两次 (还原幂等, 不重复暂停)" '[ "$(count "^mpc -q toggle$")" -eq 2 ]'
 wait "$lpid" 2>/dev/null
 unset I3LOCK_HOLD

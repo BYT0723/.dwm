@@ -41,21 +41,26 @@ _ensure_ini_key "$INI" Appearance style kvantum
 check "ini 缺节则尾部补节" 'grep -qx "\[Appearance\]" "$INI" && grep -qx "style=kvantum" "$INI"'
 
 # ---------- set_qt_theme light（集成） ----------
+# 期望值从 theme.json 读取 (测试跟随用户配置), 不硬编码主题名。
+QT_LIGHT=$(jq -r '.light.qt' "$HOME/.config/dwm/theme.json")
+ICON_LIGHT=$(jq -r '.light.icon' "$HOME/.config/dwm/theme.json")
+QT_DARK=$(jq -r '.dark.qt' "$HOME/.config/dwm/theme.json")
+ICON_DARK=$(jq -r '.dark.icon' "$HOME/.config/dwm/theme.json")
 printf '# export QT_QPA_PLATFORMTHEME=gtk3\nexport QT_QPA_PLATFORMTHEME=gtk3\n' >"$HOME/.xprofile"
 printf '[Appearance]\nstyle=fusion\nicon_theme=Tela-manjaro-dark\n' >"$HOME/.config/qt6ct/qt6ct.conf"
 printf '[General]\ntheme=Orchis-solidDark\n' >"$HOME/.config/Kvantum/kvantum.kvconfig"
 set_qt_theme light
 check "xprofile gtk3→qt6ct (注释保留)" 'grep -qx "export QT_QPA_PLATFORMTHEME=qt6ct" "$HOME/.xprofile" && grep -qx "# export QT_QPA_PLATFORMTHEME=gtk3" "$HOME/.xprofile"'
 check "qt6ct style=kvantum" 'grep -qx "style=kvantum" "$HOME/.config/qt6ct/qt6ct.conf"'
-check "qt6ct icon 跟随 light" 'grep -qx "icon_theme=Tela-manjaro-light" "$HOME/.config/qt6ct/qt6ct.conf"'
-check "qt5ct 自动创建" 'grep -qx "style=kvantum" "$HOME/.config/qt5ct/qt5ct.conf" && grep -qx "icon_theme=Tela-manjaro-light" "$HOME/.config/qt5ct/qt5ct.conf"'
-check "kvantum 切 Orchis-solid" 'grep -qx "theme=Orchis-solid" "$HOME/.config/Kvantum/kvantum.kvconfig"'
-check "kvantummanager --set 被调用" 'grep -qx -- "--set Orchis-solid" "$KVSET_LOG"'
+check "qt6ct icon 跟随 light" "grep -qx 'icon_theme=$ICON_LIGHT' \"$HOME/.config/qt6ct/qt6ct.conf\""
+check "qt5ct 自动创建" "grep -qx 'style=kvantum' \"$HOME/.config/qt5ct/qt5ct.conf\" && grep -qx 'icon_theme=$ICON_LIGHT' \"$HOME/.config/qt5ct/qt5ct.conf\""
+check "kvantum 切 light 主题" "grep -qx 'theme=$QT_LIGHT' \"$HOME/.config/Kvantum/kvantum.kvconfig\""
+check "kvantummanager --set 被调用" "grep -qx -- '--set $QT_LIGHT' \"$KVSET_LOG\""
 
 # ---------- set_qt_theme dark ----------
 set_qt_theme dark
-check "kvantum 切 Orchis-solidDark" 'grep -qx "theme=Orchis-solidDark" "$HOME/.config/Kvantum/kvantum.kvconfig"'
-check "qt6ct icon 跟随 dark" 'grep -qx "icon_theme=Tela-manjaro-dark" "$HOME/.config/qt6ct/qt6ct.conf"'
+check "kvantum 切 dark 主题" "grep -qx 'theme=$QT_DARK' \"$HOME/.config/Kvantum/kvantum.kvconfig\""
+check "qt6ct icon 跟随 dark" "grep -qx 'icon_theme=$ICON_DARK' \"$HOME/.config/qt6ct/qt6ct.conf\""
 
 # ---------- 幂等 ----------
 cp "$HOME/.xprofile" "$T_HOME/xp.before"

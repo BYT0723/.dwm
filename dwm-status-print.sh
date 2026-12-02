@@ -285,10 +285,12 @@ print_vps_bandwidth() {
         fg="$yellow"
     fi
 
-    local x=0 y=4 w=8 h=24 f=18
+    local x=0 y=4 w=10 h=24 f=20
     if [ ! -f "$HOME/.local/state/dwm/status/vpsbandwidth-collapse" ]; then
-        printf "^c$fg^used: %dG${STACKED_SPLIT}limit:%dG" "$used_g" "$limit_g"
-        # [[ $stale == 1 ]] && printf "!"
+        printf "^c$fg^usage:%dG${STACKED_SPLIT}limit:%dG" "$used_g" "$limit_g"
+        [[ $stale == 1 ]] && printf "!"
+    else
+        x=4
     fi
     # 右侧 10x24 竖条: 余量 (100 - 已用%), 从下向上填充; 耗尽/超额时 bar_gauge 钳制为空
     bar_gauge $x $y $w $h "$((100 - pct))" "$fg" v $f
