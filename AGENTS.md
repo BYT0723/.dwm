@@ -220,7 +220,9 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `_open_url()`      | _open_by_id, _handle_input, _dispatch (hist\|/bm\| 分支; xdg-open 后台执行, 外部程序必须 `( cmd & )` 否则 rofi 等待其输出; 空串守卫) |
 | `_open_by_id()`    | _dispatch (jq 查 URL → _open_url)                                      |
 | `_open_with_browser()` | _main (RETV=10/Alt+1; `hist\|*`/`bm\|*` 剥前缀取 URL, links 按 id 查 URL, searcher\|*/导航行 no-op → `_interact_async _browser_open <url>`) |
-| `_browser_open()`  | _open_with_browser (rofi 退出后执行: `yad --app text/html` 由 GIO 列出 text/html 关联应用, 选中输出可执行命令 → `( "<app>" <url> & )`; 取消/无输出 no-op) |
+| `_browser_entries()` | _browser_open_rofi (扫 `XDG_DATA_HOME`/`XDG_DATA_DIRS` 的 `applications/*.desktop`, 只留 `[Desktop Entry]` 组 Type=Application、Categories 含 WebBrowser、未 NoDisplay/Hidden; 同名桌面 ID 先去重; 输出 `Name<TAB>path`) |
+| `_browser_open()`  | _open_with_browser (rofi 退出后执行: 有 `yad` 时优先 `yad --app text/html` → 以选中可执行命令打开 URL (取消 no-op); 无 yad 回退 `_browser_open_rofi`) |
+| `_browser_open_rofi()` | _browser_open (无 yad 回退: `_browser_entries` → `module_sub_rofi "Open with"` 选浏览器 → `gtk-launch <desktop-id> <url>` (无 gtk-launch 回退 `gio launch <path> <url>`); 无候选回退 `_open_url`; 取消 no-op) |
 | `_handle_input()`  | _main (RETV=2; 先按 ROFI_DATA 上下文补前缀 (hist/bm 子菜单内裸词自动补 `^`/`*`, 显式 ^/*/@ 不变); `^`/`*` 开头 → 剥前缀实时查历史/书签最佳命中并打开, 无关键词 no-op, 无命中/非 firefox 则整串(含前缀)落到下述搜索; is_url ? 补协议打开 : 搜索引擎搜索; 首 token `@key` 精确匹配(忽略大小写, key 优先+name 回退)命中 searcher → 用目标引擎, 未命中/无 @ → 默认 searcher[0], searcher 数组为空回退 SEARCH_ENGINE; 仅 `@key` 无搜索词不打开) |
 | `_build_search_url()` | _handle_input (jq @uri 编码搜索词替换 `{key}`; 无 `{key}` 追加 url 末尾; bash 参数展开花括号须转义 `\{key\}`) |
 | `_searcher_entry_by_key()` | _edit_searcher, _delete_searcher (key 优先+name 回退, 忽略大小写; 命中输出紧凑 JSON) |

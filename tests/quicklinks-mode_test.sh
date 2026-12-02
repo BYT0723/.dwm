@@ -197,13 +197,19 @@ fi
 EOF
 cat >"$FAKE_BIN/rofi" <<EOF
 #!/usr/bin/env bash
-echo "\${MOCK_ROFI_OUTPUT:-No}"
+echo "\${MOCK_ROFI_OUTPUT-No}"
 EOF
 cat >"$FAKE_BIN/notify-send" <<EOF
 #!/usr/bin/env bash
 echo "NOTIFY:\$*" >> "$XDG_FAKE_LOG"
 EOF
-chmod +x "$FAKE_BIN/xdg-open" "$FAKE_BIN/yad" "$FAKE_BIN/rofi" "$FAKE_BIN/notify-send"
+# Alt+1 选浏览器: 记录 gtk-launch 收到的桌面 ID + URL
+LAUNCH_LOG="$TEST_DIR/launch.log"
+cat >"$FAKE_BIN/gtk-launch" <<EOF
+#!/usr/bin/env bash
+echo "LAUNCH:\$*" >> "$LAUNCH_LOG"
+EOF
+chmod +x "$FAKE_BIN/xdg-open" "$FAKE_BIN/yad" "$FAKE_BIN/rofi" "$FAKE_BIN/notify-send" "$FAKE_BIN/gtk-launch"
 
 # ---- Task 2: 列表输出 (主菜单: links + New + 浏览入口, @/^/* 明细下沉子菜单) ----
 _list >"$TEST_DIR/list.out"
@@ -411,8 +417,7 @@ else
     echo "ok: 未知 id 静默忽略"
 fi
 
-# ---- Task 2b: Alt+1 选择应用打开 (RETV=10) ----
-# yad --app text/html 输出所选应用的可执行命令; 用 mock 应用记录收到的 URL
+# ---- Task 2b: Alt+1 浏览器选择 (yad 优先, 无 yad 回退 rofi) ----
 BROWSER_LOG="$TEST_DIR/browser.log"
 cat >"$TEST_DIR/bin/my-browser" <<EOF
 #!/usr/bin/env bash
@@ -420,22 +425,17 @@ echo "BROWSER:\$*" >> "$BROWSER_LOG"
 EOF
 chmod +x "$TEST_DIR/bin/my-browser"
 
+# yad 存在 → yad --app text/html (输出可执行命令)
 rm -f "$BROWSER_LOG" "$XDG_FAKE_LOG" "$TEST_DIR/yad-app.log"
 export MOCK_YAD_OUTPUT="$TEST_DIR/bin/my-browser" MOCK_YAD_LOG="$TEST_DIR/yad-app.log"
 ROFI_RETV=10 ROFI_INFO=id-2 _main
 wait
 sleep 0.3
 unset MOCK_YAD_OUTPUT MOCK_YAD_LOG
-assert_file_has "$TEST_DIR/yad-app.log" "--app text/html" "Alt+1: 调 yad --app text/html 选择应用"
-assert_file_has "$BROWSER_LOG" "BROWSER:https://example.com" "Alt+1: 用所选应用打开 URL"
-if [[ -s "$XDG_FAKE_LOG" ]]; then
-    echo "FAIL: Alt+1 选中应用时不应再走 xdg-open"
-    FAIL=1
-else
-    echo "ok: Alt+1 选中应用时不走默认浏览器"
-fi
+assert_file_has "$TEST_DIR/yad-app.log" "--app text/html" "Alt+1: 优先调 yad --app text/html"
+assert_file_has "$BROWSER_LOG" "BROWSER:https://example.com" "Alt+1: yad 路径用所选应用打开 URL"
 
-# 取消 (yad 无输出) → no-op
+# yad 取消 → no-op
 rm -f "$BROWSER_LOG" "$XDG_FAKE_LOG"
 export MOCK_YAD_OUTPUT=""
 ROFI_RETV=10 ROFI_INFO=id-2 _main
@@ -443,32 +443,102 @@ wait
 sleep 0.3
 unset MOCK_YAD_OUTPUT
 [[ -s "$BROWSER_LOG" || -s "$XDG_FAKE_LOG" ]] && {
-    echo "FAIL: Alt+1 取消应 no-op"
+    echo "FAIL: Alt+1 yad 取消应 no-op"
     FAIL=1
-} || echo "ok: Alt+1 取消 no-op"
+} || echo "ok: Alt+1 yad 取消 no-op"
 
-# 历史/书签行同样支持 Alt+1 (只读, 不改 CONFIG)
+# 无 yad (窄 PATH) → rofi 列出 WebBrowser 条目; 桌面入口 fixture 同前
+mkdir -p "$TEST_DIR/xdg/applications"
+cat >"$TEST_DIR/xdg/applications/firefox.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Firefox
+Exec=firefox %u
+Categories=Network;WebBrowser;
+EOF
+cat >"$TEST_DIR/xdg/applications/chromium.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Chromium
+Exec=chromium %U
+Categories=Network;WebBrowser;
+EOF
+cat >"$TEST_DIR/xdg/applications/hidden.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=HiddenBrowser
+Exec=hidden %u
+Categories=Network;WebBrowser;
+NoDisplay=true
+EOF
+cat >"$TEST_DIR/xdg/applications/editor.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Editor
+Exec=editor %f
+Categories=Utility;
+EOF
+export XDG_DATA_HOME="$TEST_DIR/xdg" XDG_DATA_DIRS=""
+assert_eq "$(_browser_entries | cut -f1 | sort | paste -sd, -)" "Chromium,Firefox" "浏览器候选: 仅 WebBrowser 且未隐藏"
+
+# 窄 PATH: 只含 rofi/gtk-launch/xdg-open mock 与 _browser_entries 所需工具, 无 yad
+NOPATH="$TEST_DIR/noyad-bin"
+mkdir -p "$NOPATH"
+for c in awk basename tr sleep bash; do ln -sf "$(command -v "$c")" "$NOPATH/$c"; done
+ln -sf "$FAKE_BIN/rofi" "$NOPATH/rofi"
+ln -sf "$FAKE_BIN/gtk-launch" "$NOPATH/gtk-launch"
+ln -sf "$FAKE_BIN/xdg-open" "$NOPATH/xdg-open"
+
+rm -f "$LAUNCH_LOG" "$XDG_FAKE_LOG"
+export MOCK_ROFI_OUTPUT="Chromium"
+PATH="$NOPATH" ROFI_RETV=10 ROFI_INFO='hist|https://example.com/high' _main
+wait
+sleep 0.3
+unset MOCK_ROFI_OUTPUT
+assert_file_has "$LAUNCH_LOG" "LAUNCH:chromium https://example.com/high" "Alt+1: 无 yad 回退 rofi 选中浏览器打开"
+
+# rofi 取消 → no-op
+rm -f "$LAUNCH_LOG" "$XDG_FAKE_LOG"
+export MOCK_ROFI_OUTPUT=""
+PATH="$NOPATH" ROFI_RETV=10 ROFI_INFO='hist|https://example.com/high' _main
+wait
+sleep 0.3
+unset MOCK_ROFI_OUTPUT
+[[ -s "$LAUNCH_LOG" || -s "$XDG_FAKE_LOG" ]] && {
+    echo "FAIL: Alt+1 rofi 取消应 no-op"
+    FAIL=1
+} || echo "ok: Alt+1 rofi 取消 no-op"
+
+# 无候选 → 回退默认浏览器 (xdg-open)
+export XDG_DATA_HOME="$TEST_DIR/empty-xdg"
+rm -f "$LAUNCH_LOG" "$XDG_FAKE_LOG"
+PATH="$NOPATH" ROFI_RETV=10 ROFI_INFO='hist|https://example.com/high' _main
+wait
+sleep 0.3
+assert_file_has "$XDG_FAKE_LOG" "OPEN:https://example.com/high" "Alt+1: 无浏览器候选回退默认浏览器"
+
+# 历史/书签行只读 (不改 CONFIG); searcher/导航行 no-op
 before=$(md5sum "$CONFIG" | cut -d' ' -f1)
-export MOCK_YAD_OUTPUT="$TEST_DIR/bin/my-browser"
-rm -f "$BROWSER_LOG"
-ROFI_RETV=10 ROFI_INFO='hist|https://example.com/high' _main
+export XDG_DATA_HOME="$TEST_DIR/xdg" MOCK_ROFI_OUTPUT="Firefox"
+rm -f "$LAUNCH_LOG"
+PATH="$NOPATH" ROFI_RETV=10 ROFI_INFO='bm|https://example.com/high' _main
 wait
 sleep 0.3
-assert_file_has "$BROWSER_LOG" "BROWSER:https://example.com/high" "Alt+1: 历史行选应用打开"
-assert_eq "$(md5sum "$CONFIG" | cut -d' ' -f1)" "$before" "Alt+1: 历史行只读不改 CONFIG"
+assert_file_has "$LAUNCH_LOG" "LAUNCH:firefox https://example.com/high" "Alt+1: 书签行 rofi 选浏览器打开"
+assert_eq "$(md5sum "$CONFIG" | cut -d' ' -f1)" "$before" "Alt+1: 书签行只读不改 CONFIG"
 
-# searcher / 导航行 Alt+1 no-op
-rm -f "$BROWSER_LOG" "$XDG_FAKE_LOG"
-ROFI_RETV=10 ROFI_INFO='searcher|g' _main
-ROFI_RETV=10 ROFI_INFO='browse-hist' _main
-ROFI_RETV=10 ROFI_INFO='back' _main
+rm -f "$LAUNCH_LOG" "$XDG_FAKE_LOG"
+PATH="$NOPATH" ROFI_RETV=10 ROFI_INFO='searcher|g' _main
+PATH="$NOPATH" ROFI_RETV=10 ROFI_INFO='browse-hist' _main
+PATH="$NOPATH" ROFI_RETV=10 ROFI_INFO='back' _main
 wait
 sleep 0.3
-unset MOCK_YAD_OUTPUT
-[[ -s "$BROWSER_LOG" || -s "$XDG_FAKE_LOG" ]] && {
+unset MOCK_ROFI_OUTPUT
+[[ -s "$LAUNCH_LOG" || -s "$XDG_FAKE_LOG" ]] && {
     echo "FAIL: Alt+1 对 searcher/导航行应 no-op"
     FAIL=1
 } || echo "ok: Alt+1 对 searcher/导航行 no-op"
+unset XDG_DATA_HOME XDG_DATA_DIRS
 
 # ---- Task 3: 自定义输入 (RETV=2) ----
 # 模拟真实 rofi: 输入作为脚本命令行参数传入 (子进程执行, 验证主入口参数转发)

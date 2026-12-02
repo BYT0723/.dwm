@@ -480,14 +480,82 @@ _open_by_id() {
     _open_url "$url"
 }
 
-# Alt+1: yad 应用选择器 (GIO 的 text/html 关联程序) 选浏览器后用其打开 URL
-# yad 默认输出所选应用的可执行命令; 取消/无输出 no-op
+# 列出已安装浏览器桌面入口: 每行 "Name<TAB>desktop-file"
+# 只认 [Desktop Entry] 组内 Type=Application、Categories 含 WebBrowser、且未 NoDisplay/Hidden
+_browser_entries() {
+    local -a dirs=()
+    local d dir f id
+    local -A seen=()
+    dirs+=("${XDG_DATA_HOME:-$HOME/.local/share}/applications")
+    while IFS= read -r d; do
+        [[ -n "$d" ]] && dirs+=("$d/applications")
+    done < <(printf '%s\n' "${XDG_DATA_DIRS-/usr/local/share:/usr/share}" | tr ':' '\n')
+    for dir in "${dirs[@]}"; do
+        [[ -d "$dir" ]] || continue
+        for f in "$dir"/*.desktop; do
+            [[ -f "$f" ]] || continue
+            # 同名桌面 ID 以先出现的目录为准 (XDG_DATA_HOME 优先)
+            id=$(basename "$f")
+            [[ -n "${seen[$id]:-}" ]] && continue
+            seen[$id]=1
+            awk -v file="$f" '
+                /^\[/ { g = ($0 == "[Desktop Entry]"); next }
+                !g { next }
+                /^Name=/ && name == "" { name = substr($0, 6) }
+                /^Type=/ { type = substr($0, 6) }
+                /^NoDisplay=/ { nodisplay = substr($0, 11) }
+                /^Hidden=/ { hidden = substr($0, 8) }
+                /^Categories=/ { cats = substr($0, 12) }
+                END {
+                    if (name == "" || type != "Application") exit
+                    if (nodisplay == "true" || hidden == "true") exit
+                    if (cats !~ /(^|;)WebBrowser(;|$)/) exit
+                    printf "%s\t%s\n", name, file
+                }
+            ' "$f"
+        done
+    done
+}
+
+# Alt+1: 优先 yad 应用选择器 (GIO 的 text/html 关联程序), 无 yad 时回退 rofi
 _browser_open() {
     local url="$1" app
     [[ -n "$url" ]] || return 0
-    app=$(yad --app text/html --title "Open with" --center --width=400 2>/dev/null)
-    [[ -n "$app" ]] || return 0
-    ("$app" "$url" >/dev/null 2>&1 &)
+    if command -v yad >/dev/null 2>&1; then
+        app=$(yad --app text/html --title "Open with" --center --width=400 2>/dev/null)
+        [[ -n "$app" ]] || return 0
+        ("$app" "$url" >/dev/null 2>&1 &)
+        return 0
+    fi
+    _browser_open_rofi "$url"
+}
+
+# Alt+1 rofi 回退: 列出已安装浏览器, 选中后用该桌面入口打开 URL; 无候选回退默认浏览器
+_browser_open_rofi() {
+    local url="$1" entries name file sel i
+    [[ -n "$url" ]] || return 0
+    entries=$(_browser_entries)
+    if [[ -z "$entries" ]]; then
+        _open_url "$url"
+        return 0
+    fi
+    local -a names=() files=()
+    while IFS=$'\t' read -r name file; do
+        [[ -n "$name" ]] || continue
+        names+=("$name")
+        files+=("$file")
+    done <<<"$entries"
+    sel=$(printf '%s\n' "${names[@]}" | module_sub_rofi "Open with" "")
+    [[ -n "$sel" ]] || return 0
+    for i in "${!names[@]}"; do
+        [[ "${names[i]}" == "$sel" ]] || continue
+        if command -v gtk-launch >/dev/null 2>&1; then
+            (gtk-launch "$(basename "${files[i]}" .desktop)" "$url" >/dev/null 2>&1 &)
+        else
+            (gio launch "${files[i]}" "$url" >/dev/null 2>&1 &)
+        fi
+        return 0
+    done
 }
 
 # Alt+1: 按 ROFI_INFO 取 URL 打开 (links + hist|/bm| 行; searcher/导航行 no-op)
