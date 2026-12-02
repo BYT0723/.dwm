@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# dae 状态块回归测试 (图标已迁到 systray, 状态函数为 tray_state proxy):
-#   A. tray_state proxy 读 daemon 缓存: dae running/unknown 白色, suspended 黄色,
-#      sing-box 运行白色; 缓存确认都没运行 → 隐藏
-#   B. 无缓存时保留旧行为 (pgrep sing-box/dae 任一存在 → 白色可见)
+# dae 状态缓存回归测试 (消费端 tray 的显隐/配色见 tests/dwm-tray_test.sh C 组):
 #   C. update_proxy_status_daemon: dae 写 lifecycle.state; sing-box 写 running;
 #      进程消失时不写对应行; API 读不到但 dae 存在写 unknown
 #   D. 静态守卫: dwm-status.sh 启动 update_proxy_status_daemon
@@ -21,11 +18,9 @@ printf '#!/bin/sh\n' >"$TMPBIN/xrdb"
 chmod +x "$TMPBIN/xrdb"
 PATH="$TMPBIN:$PATH"
 
-export DWM_TRAY_NO_DAEMON=1
-export TRAY_CACHE_DIR="$TMPD/cache" TRAY_FIFO_DIR="$TMPD/fifo" TRAY_LOCK="$TMPD/lock"
-source "$REPO/dwm-tray.sh"
+export DWM_STATUS_INTERVAL_DIR="$TMPD/interval"
+source "$REPO/dwm-status-tools.sh"
 
-white=W yellow=Y
 proxy_state_path="$TMPD/proxy-state"
 
 fail=0
@@ -55,42 +50,6 @@ curl() {
     [[ -n ${MOCK_CURL_FAIL:-} ]] && return 7
     printf '%s\n' "$MOCK_CURL_BODY"
 }
-
-# ---------------- A/B: tray_state proxy ----------------
-
-printf 'dae=running\n' >"$proxy_state_path"
-tray_state proxy
-check "A1 dae running → 白色可见" '[[ $_tv == 1 && $_tc == "$white" ]]'
-
-printf 'dae=suspended\n' >"$proxy_state_path"
-tray_state proxy
-check "A2 dae suspended → 黄色" '[[ $_tv == 1 && $_tc == "$yellow" ]]'
-
-printf 'dae=unknown\n' >"$proxy_state_path"
-tray_state proxy
-check "A3 dae unknown → 白色" '[[ $_tv == 1 && $_tc == "$white" ]]'
-
-printf 'sing-box=running\n' >"$proxy_state_path"
-tray_state proxy
-check "A4 sing-box running → 白色" '[[ $_tv == 1 && $_tc == "$white" ]]'
-
-printf 'dae=suspended\nsing-box=running\n' >"$proxy_state_path"
-tray_state proxy
-check "A5 dae suspended 优先于 sing-box → 黄色" '[[ $_tc == "$yellow" ]]'
-
-: >"$proxy_state_path"
-MOCK_DAE_RUNNING=0 MOCK_SINGBOX_RUNNING=0
-tray_state proxy
-check "A6 缓存确认都没运行 → 隐藏 (不回退 pgrep)" '[[ $_tv == 0 ]]'
-
-rm -f "$proxy_state_path"
-MOCK_DAE_RUNNING=0 MOCK_SINGBOX_RUNNING=1
-tray_state proxy
-check "B1 无缓存且 dae 在跑 → 白色可见 (旧行为)" '[[ $_tv == 1 && $_tc == "$white" ]]'
-
-MOCK_DAE_RUNNING=1 MOCK_SINGBOX_RUNNING=1
-tray_state proxy
-check "B2 无缓存且都没跑 → 隐藏" '[[ $_tv == 0 ]]'
 
 # ---------------- C: update_proxy_status_daemon ----------------
 

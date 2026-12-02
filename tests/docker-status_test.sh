@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # docker 状态回归测试：汇总函数 + daemon 写缓存
-# (图标已迁到 systray, 配色/计数见 tests/dwm-tray_test.sh F 组)
+# (图标已迁到 systray, 配色/计数见 tests/dwm-tray_test.sh D 组)
 # 运行: bash tests/docker-status_test.sh
 fail=0
 check() { # desc cond

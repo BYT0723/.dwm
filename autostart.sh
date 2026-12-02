@@ -24,7 +24,7 @@ desktop_setting() {
     # systray sni
     launch check snixembed "snixembed"
     # 状态托盘: mail/rss/notify/proxy/screencast/mpd/docker 图标 (yad)
-    launch restart dwm-tray "/bin/bash $WORK_DIR/dwm-tray.sh"
+    launch restart dwm-tray "python3 $WORK_DIR/dwm-tray.py"
     # 启动通知
     launch check dunst "dunst"
     # polkit (polkit-gnome)鉴权

@@ -16,7 +16,7 @@ source "$(dirname "$0")/status-ids.sh" # ST_* block ids, derived from status-ids
 # the moment) is registered but not drawn.
 #
 # mail / rss / notify / proxy / screencast / mpd / docker 已搬到 XEMBED systray
-# (见 dwm-tray.sh), 这里有意不再输出它们的 id; dwm config 里对应条目空着不画.
+# (见 dwm-tray.py), 这里有意不再输出它们的 id; dwm config 里对应条目空着不画.
 panes() {
     local panes
 
@@ -35,7 +35,7 @@ panes() {
     local weather_str=$(print_weather)
     [ -n "$weather_str" ] && panes+="${ST_WEATHER_BYTE}^c$blue^$weather_str"
 
-    # audio: output volume (mpd 已搬到 systray, 见 dwm-tray.sh)
+    # audio: output volume (mpd 已搬到 systray, 见 dwm-tray.py)
     panes+="${ST_VOLUME_BYTE}$(print_volume)"
 
     # power and clock

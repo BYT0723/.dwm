@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# print_speed / print_cpu 空缓存回归测试 (mail 状态已迁到 dwm-tray.sh,
+# print_speed / print_cpu 空缓存回归测试 (mail 状态已迁到 dwm-tray.py,
 # 空/脏缓存行为见 tests/dwm-tray_test.sh 的 B 组):
 #   C. network-traffic-rx 不存在 → print_speed 静默返回
 #   D. network-traffic-rx 只有部分字段 → human_speed 收到空值也输出 0B/s

@@ -166,9 +166,9 @@ restart_snixembed() {
 }
 
 restart_tray() {
-    # dwm-tray.sh 的图标 PNG 按渲染时的前景色缓存, 颜色来自 xrdb 调色板; 切主题后
-    # 必须重启才能重读 light/dark 配色并重新渲染 (与 snixembed 同一类问题)。
-    [ -f "$WORK_DIR/dwm-tray.sh" ] && launch restart dwm-tray "/bin/bash $WORK_DIR/dwm-tray.sh"
+    # dwm-tray.py 启动时读一次 xrdb 调色板 (图标染色/角标底色); 切主题后必须重启
+    # 才能拿到 light/dark 的新配色 (与 snixembed 同一类问题)。
+    [ -f "$WORK_DIR/dwm-tray.py" ] && launch restart dwm-tray "python3 $WORK_DIR/dwm-tray.py"
     return 0
 }
 

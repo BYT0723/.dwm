@@ -2,7 +2,7 @@
 <!--
   单色 docker 鲸鱼, 从同目录 docker-svgrepo-com.svg 提取: 去掉蓝色圆形底与白色
   圆角底 (那是应用图标的徽章, 染色后会糊成实心方块), 只留鲸鱼+集装箱轮廓。
-  fill 用 currentColor, 供托盘按状态色染色 (tools/tray-icon.sh 用 magick colorize)。
+  fill 用 currentColor, 供托盘按状态色染色 (dwm-tray.py 用 cairo 染色)。
   viewBox 已裁到鲸鱼本体 (原 73x73 四周留白), 16px 渲染时填满画布; 边距 0.6
   单位, 避免缩放取整把尾鳍/头部切掉。
 -->

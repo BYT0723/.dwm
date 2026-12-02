@@ -31,7 +31,7 @@
 | `bash dwm-launcher.sh {apps\|powermenu\|modules\|...}` | 快捷键分发 → rofi 菜单（横/竖屏自动选 powermenu type）；`apps [<type>-<style>]` 可指定启动器外观，如 `apps 1-2` |
 | `bash dwm-status.sh [reboot\|reboot-daemon\|reboot-refresh]` | 状态栏 daemon + 刷新循环（`xsetroot -name`） |
 | `bash dwm-statuscmd.sh` | 状态栏点击事件分发（音量/亮度/日历/mpd/...）；systray 图标的左键/右键菜单也走这里 |
-| `bash dwm-tray.sh` | 状态托盘 daemon：mail/rss/notify/proxy/screencast/mpd/docker 七个 `yad --notification` 图标（hover 计数/曲名，点击转发 `dwm-statuscmd.sh`） |
+| `python3 dwm-tray.py` | 状态托盘 daemon：mail/rss/notify/proxy/screencast/mpd/docker 七个 StatusNotifierItem（经 snixembed 落到 XEmbed；图标/角标内存绘制，hover 计数/曲名，点击转发 `dwm-statuscmd.sh`） |
 | `bash tools/theme.sh {apply light\|dark \| auto [on\|off] \| check}` | 主题切换；`auto` 为日出日落 daemon（60s 轮询，挂起/锁屏安全） |
 | `bash tools/wallpaper.sh -m <monitor\|组> {next\|select}`；`-r`；`--theme <mode>` | 壁纸：下一张/选择；daemon 轮换；跟随主题色调切换 |
 | `bash tools/lock.sh {lock\|suspend}` | 锁屏（i3lock）/挂起；锁屏期间武装 DPMS（30s 灭屏）、暂停音乐、按 sink 静音全部输出、STOP `xwallpaperd` 防 DPMS 回弹 |
@@ -49,11 +49,11 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
                          ├─ theme.sh auto (日出日落 daemon: 配色二值翻转 + 亮度渐变插值)
                          ├─ wallpaper.sh -r (xwallpaperd 常驻 + bash 随机轮换 daemon)
                          ├─ dwm-status.sh (daemon 采集 + refresh 经 xsetroot -name 推状态栏)
-                         ├─ dwm-tray.sh (systray: 7 个 yad 图标, 读同一批缓存)
+                         ├─ dwm-tray.py (systray: 7 个 SNI item, 读同一批缓存)
                          └─ keyboard.sh / conky / autorandr --change
 ```
 
-- **状态栏**：`dwm-status.sh → dwm-status-tools.sh → dwm-status-print.sh + utils/{weather,notify}.sh`，daemon（cpu/流量/天气/邮件/rss/mpd）+ 1s refresh；点击经 `dwm-statuscmd.sh` 分发到 `tools/*`。纯指示器（mail/rss/notify/proxy/screencast/mpd/docker）改由 `dwm-tray.sh` 画进 XEMBED systray（yad 图标 + `visible:` 切显隐，图标 PNG 由 `tools/tray-icon.sh` 渲染进 hicolor 主题）。
+- **状态栏**：`dwm-status.sh → dwm-status-tools.sh → dwm-status-print.sh + utils/{weather,notify}.sh`，daemon（cpu/流量/天气/邮件/rss/mpd）+ 1s refresh；点击经 `dwm-statuscmd.sh` 分发到 `tools/*`。纯指示器（mail/rss/notify/proxy/screencast/mpd/docker）改由 `dwm-tray.py` 以 StatusNotifierItem 导出，经 snixembed 落到 XEMBED systray；图标用 `IconPixmap` 传原始像素（不落文件、不写 hicolor），未读数画成角标。
 - **rofi**：`dwm-launcher.sh`（`is_portrait()` 选横/竖布局）→ `launchers/type-*` / `powermenu/type-*` / `module.sh` 子菜单；`quicklinks-mode.sh` 为 rofi script mode（`ROFI_RETV` 分派，favicon 后台分片并发缓存）。
 - **主题**：`tools/theme.sh auto` 60s 轮询（短睡而非一次睡到切换点，挂起唤醒 ≤60s 纠正；i3lock 期间阻塞）。翻转只切配色并后台 hook `wallpaper.sh --theme` 跟随换壁纸；亮度由每轮 `apply_transition_brightness()` 按 `dawn/dusk_minutes + transition_anchor(after/center/before)` 插值。`set_gtk_theme()` 走 GTK 主题名 + gsettings portal 双通道（Firefox 亮暗靠 portal，见 AGENTS.md 已知问题）。
 - **壁纸**：渲染层统一 `xwallpaper`（client+daemon IPC，`xwallpaperd` 常驻；图片/视频/网页 → `--image/--video/--web`，`-g --name` 窗口）。状态按 name 持久化（monitor 用 xrandr 名、组用 `grp_<组名>`、全屏用 `Screen`；`--state` 查询，`clear --keep + restore` 做互斥回退），脚本侧不再存 latest 文件。同名 set 即 reload，只清互斥窗口不清自身。
