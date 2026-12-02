@@ -154,8 +154,10 @@ TRAY_ICON_THEME=${TRAY_ICON_THEME:-$(tray_current_theme)}
 # 必须用同一个字符串, 否则运行时会渲染出 prewarm 没预热的文件 (见下)
 TRAY_PROXY_ICON_DAE="raw:$WORK_DIR/assets/dae.svg"
 TRAY_PROXY_ICON_SINGBOX="raw:$WORK_DIR/assets/sing-box.svg"
+# mail 取 22px 目录: 16px 源的信封画满 16x12 且左右贴边 (缩到 16px 后边缘被裁),
+# 视觉上比同为 16px 的铃铛大一圈; 22px 源缩放后是 14x12, 四周留 1px 余量
 declare -A TRAY_ICON=(
-    [mail]=$(tray_src mail-unread,mail-message-new)
+    [mail]=$(tray_src mail-unread,mail-message-new@22)
     [rss]=$(tray_src application-rss+xml,feed-subscribe,internet-feed)
     [notify]=$(tray_src notifications,preferences-system-notifications,notification-active@22)
     [proxy]="$TRAY_PROXY_ICON_DAE"

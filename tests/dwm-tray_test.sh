@@ -193,8 +193,8 @@ after=$(wc -l <"$MAGICK_COUNT")
 expect "A19 raw: 颜色不进缓存键" "$r3" "$r2"
 expect "A20 raw: 换颜色不重新渲染" "$((after - before))" "0"
 
-expect "A21 通用名从当前主题解析" "${TRAY_ICON[mail]}" \
-    "$XDG_DATA_HOME/icons/TestTheme/16x16/status/mail-unread.svg"
+expect "A21 通用名从当前主题解析 (mail 取 22px 目录)" "${TRAY_ICON[mail]}" \
+    "$XDG_DATA_HOME/icons/TestTheme/22x22/status/mail-unread.svg"
 expect "A22 沿 Inherits 链回退 (BaseTheme 提供 application-rss+xml)" "${TRAY_ICON[rss]}" \
     "$XDG_DATA_HOME/icons/BaseTheme/16x16/status/application-rss+xml.svg"
 expect "A23 notify 取 22px 目录" "${TRAY_ICON[notify]}" \
