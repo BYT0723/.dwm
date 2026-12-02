@@ -480,6 +480,32 @@ _open_by_id() {
     _open_url "$url"
 }
 
+# Alt+1: yad 应用选择器 (GIO 的 text/html 关联程序) 选浏览器后用其打开 URL
+# yad 默认输出所选应用的可执行命令; 取消/无输出 no-op
+_browser_open() {
+    local url="$1" app
+    [[ -n "$url" ]] || return 0
+    app=$(yad --app text/html --title "Open with" --center --width=400 2>/dev/null)
+    [[ -n "$app" ]] || return 0
+    ("$app" "$url" >/dev/null 2>&1 &)
+}
+
+# Alt+1: 按 ROFI_INFO 取 URL 打开 (links + hist|/bm| 行; searcher/导航行 no-op)
+_open_with_browser() {
+    local info="${1:-}"
+    case "$info" in
+    hist\|*) _interact_async _browser_open "${info#hist|}" ;;
+    bm\|*) _interact_async _browser_open "${info#bm|}" ;;
+    searcher\|* | browse-* | back | new | new-searcher | "") return 0 ;;
+    *)
+        local url
+        url=$(jq -r --arg id "$info" '.links[] | select(.id == $id) | .url' "$CONFIG")
+        [[ -n "$url" ]] || return 0
+        _interact_async _browser_open "$url"
+        ;;
+    esac
+}
+
 # 读取剪贴板, trim 首尾空白后必须为严格完整有效 URL (http/https), 否则静默返回非 0
 clipboard_url() {
     local clip
@@ -516,11 +542,11 @@ _write_json() {
 
 # 常用分类图标池: 图标+名称, 候选项间用 ! 分隔 (yad CBE 原生格式)
 
-# Alt+1 编辑: 按 id 定位原条目, 预填当前值, 保存按 id 替换 (保留 id)
+# Alt+2 编辑: 按 id 定位原条目, 预填当前值, 保存按 id 替换 (保留 id)
 _edit_link() {
     local id="$1"
     [[ -n "$id" ]] || return 0
-    # 浏览器历史/书签只读 + 导航行 + searcher (走 _edit_searcher): Alt+1 编辑直接 no-op
+    # 浏览器历史/书签只读 + 导航行 + searcher (走 _edit_searcher): Alt+2 编辑直接 no-op
     case "$id" in hist\|* | bm\|* | browse-* | back | searcher\|*) return 0 ;; esac
 
     local cur
@@ -541,7 +567,7 @@ _edit_form() { # 表单录入 + 按 id 替换写库 (rofi 退出后执行)
             '(.links[] | select(.id == $id)) |= {id: .id, name: $name, url: $url, tags: $tags}'
 }
 
-# Alt+2/Shift+Delete 删除: 按 id 定位, 确认后删除
+# Alt+3/Shift+Delete 删除: 按 id 定位, 确认后删除
 _delete_link() {
     local id="$1"
     [[ -n "$id" ]] || return 0
@@ -605,7 +631,7 @@ EOF
     _LINK_URL="$url"
 }
 
-# Alt+1 编辑 searcher: 按 key (忽略大小写, 含 name 回退) 定位, 预填当前值, 保存按旧 key 替换 (保序, 无 id)
+# Alt+2 编辑 searcher: 按 key (忽略大小写, 含 name 回退) 定位, 预填当前值, 保存按旧 key 替换 (保序, 无 id)
 _edit_searcher() {
     local key="$1"
     [[ -n "$key" ]] || return 0
@@ -641,7 +667,7 @@ _edit_searcher_form() { # 表单录入 + 按旧 key 替换写库 (rofi 退出后
         '(.searcher[] | select(((.key // .name) | ascii_downcase == ($old | ascii_downcase)) or (.name | ascii_downcase == ($old | ascii_downcase)))) |= {key: $key, name: $name, url: $url}'
 }
 
-# Alt+2/Shift+Delete 删除 searcher: 按 key (忽略大小写, 含 name 回退) 定位, 确认后删除
+# Alt+3/Shift+Delete 删除 searcher: 按 key (忽略大小写, 含 name 回退) 定位, 确认后删除
 _delete_searcher() {
     local key="$1"
     [[ -n "$key" ]] || return 0
@@ -895,10 +921,11 @@ _main() {
     0) _list ;;
     1) _dispatch ;;
     2) _handle_input "$*" ;;
-    3 | 11)
+    3 | 12)
         case "${ROFI_INFO:-}" in searcher\|*) _delete_searcher "${ROFI_INFO#searcher|}" ;; *) _delete_link "${ROFI_INFO:-}" ;; esac
         ;;
-    10)
+    10) _open_with_browser "${ROFI_INFO:-}" ;;
+    11)
         case "${ROFI_INFO:-}" in searcher\|*) _edit_searcher "${ROFI_INFO#searcher|}" ;; *) _edit_link "${ROFI_INFO:-}" ;; esac
         ;;
     *) exit 0 ;;

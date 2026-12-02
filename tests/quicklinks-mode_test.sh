@@ -192,7 +192,7 @@ if [[ -n "\$MOCK_YAD_SEQ_FILE" && -s "\$MOCK_YAD_SEQ_FILE" ]]; then
 	tail -n +2 "\$MOCK_YAD_SEQ_FILE" > "\$MOCK_YAD_SEQ_FILE.tmp" && mv "\$MOCK_YAD_SEQ_FILE.tmp" "\$MOCK_YAD_SEQ_FILE"
 	echo "\$first"
 else
-	echo "\${MOCK_YAD_OUTPUT:-Edited Name|https://edited.com}"
+	echo "\${MOCK_YAD_OUTPUT-Edited Name|https://edited.com}"
 fi
 EOF
 cat >"$FAKE_BIN/rofi" <<EOF
@@ -220,7 +220,7 @@ else
 fi
 
 # ---- Task 2b: @ 引擎 searcher 行 (searcher 不隔离, 保留主菜单) ----
-# 输入 @ 时 rofi 过滤仅剩 @key 行 → 展示可用引擎; 显示 @key (name) (name 弱化), 可选中 (info=searcher|<key>), Enter 搜索 / Alt+1 编辑 / Alt+2 删除
+# 输入 @ 时 rofi 过滤仅剩 @key 行 → 展示可用引擎; 显示 @key (name) (name 弱化), 可选中 (info=searcher|<key>), Enter 搜索 / Alt+2 编辑 / Alt+3 删除
 cat >"$CONFIG" <<'JSON'
 {"searcher":[
   {"key":"g","name":"Google","url":"https://www.google.com/search?q={key}"},
@@ -411,6 +411,65 @@ else
     echo "ok: 未知 id 静默忽略"
 fi
 
+# ---- Task 2b: Alt+1 选择应用打开 (RETV=10) ----
+# yad --app text/html 输出所选应用的可执行命令; 用 mock 应用记录收到的 URL
+BROWSER_LOG="$TEST_DIR/browser.log"
+cat >"$TEST_DIR/bin/my-browser" <<EOF
+#!/usr/bin/env bash
+echo "BROWSER:\$*" >> "$BROWSER_LOG"
+EOF
+chmod +x "$TEST_DIR/bin/my-browser"
+
+rm -f "$BROWSER_LOG" "$XDG_FAKE_LOG" "$TEST_DIR/yad-app.log"
+export MOCK_YAD_OUTPUT="$TEST_DIR/bin/my-browser" MOCK_YAD_LOG="$TEST_DIR/yad-app.log"
+ROFI_RETV=10 ROFI_INFO=id-2 _main
+wait
+sleep 0.3
+unset MOCK_YAD_OUTPUT MOCK_YAD_LOG
+assert_file_has "$TEST_DIR/yad-app.log" "--app text/html" "Alt+1: 调 yad --app text/html 选择应用"
+assert_file_has "$BROWSER_LOG" "BROWSER:https://example.com" "Alt+1: 用所选应用打开 URL"
+if [[ -s "$XDG_FAKE_LOG" ]]; then
+    echo "FAIL: Alt+1 选中应用时不应再走 xdg-open"
+    FAIL=1
+else
+    echo "ok: Alt+1 选中应用时不走默认浏览器"
+fi
+
+# 取消 (yad 无输出) → no-op
+rm -f "$BROWSER_LOG" "$XDG_FAKE_LOG"
+export MOCK_YAD_OUTPUT=""
+ROFI_RETV=10 ROFI_INFO=id-2 _main
+wait
+sleep 0.3
+unset MOCK_YAD_OUTPUT
+[[ -s "$BROWSER_LOG" || -s "$XDG_FAKE_LOG" ]] && {
+    echo "FAIL: Alt+1 取消应 no-op"
+    FAIL=1
+} || echo "ok: Alt+1 取消 no-op"
+
+# 历史/书签行同样支持 Alt+1 (只读, 不改 CONFIG)
+before=$(md5sum "$CONFIG" | cut -d' ' -f1)
+export MOCK_YAD_OUTPUT="$TEST_DIR/bin/my-browser"
+rm -f "$BROWSER_LOG"
+ROFI_RETV=10 ROFI_INFO='hist|https://example.com/high' _main
+wait
+sleep 0.3
+assert_file_has "$BROWSER_LOG" "BROWSER:https://example.com/high" "Alt+1: 历史行选应用打开"
+assert_eq "$(md5sum "$CONFIG" | cut -d' ' -f1)" "$before" "Alt+1: 历史行只读不改 CONFIG"
+
+# searcher / 导航行 Alt+1 no-op
+rm -f "$BROWSER_LOG" "$XDG_FAKE_LOG"
+ROFI_RETV=10 ROFI_INFO='searcher|g' _main
+ROFI_RETV=10 ROFI_INFO='browse-hist' _main
+ROFI_RETV=10 ROFI_INFO='back' _main
+wait
+sleep 0.3
+unset MOCK_YAD_OUTPUT
+[[ -s "$BROWSER_LOG" || -s "$XDG_FAKE_LOG" ]] && {
+    echo "FAIL: Alt+1 对 searcher/导航行应 no-op"
+    FAIL=1
+} || echo "ok: Alt+1 对 searcher/导航行 no-op"
+
 # ---- Task 3: 自定义输入 (RETV=2) ----
 # 模拟真实 rofi: 输入作为脚本命令行参数传入 (子进程执行, 验证主入口参数转发)
 rm -f "$XDG_FAKE_LOG"
@@ -428,10 +487,10 @@ ROFI_RETV=2 /bin/bash "$SCRIPT" "hello world"
 sleep 0.3
 assert_file_has "$XDG_FAKE_LOG" "OPEN:https://www.google.com/search?q=hello world" "RETV=2 非 URL → 搜索引擎"
 
-# ---- Task 4: 编辑 (RETV=10) ----
+# ---- Task 4: 编辑 (RETV=11 / Alt+2) ----
 # 注意: 变量必须 export, _main 是函数(同进程), prefix 赋值不会传给嵌套的 yad 子进程
 export MOCK_YAD_OUTPUT="Edited Name|https://edited.com"
-ROFI_RETV=10 ROFI_INFO=id-2 _main
+ROFI_RETV=11 ROFI_INFO=id-2 _main
 wait
 unset MOCK_YAD_OUTPUT
 assert_eq "$(jq -r '.links[] | select(.id=="id-2") | .name' "$CONFIG")" "Edited Name" "编辑: name 更新"
@@ -445,27 +504,36 @@ assert_eq "$(jq -r 'any(.links[]?; has("icon"))' "$CONFIG")" "false" "编辑: ic
 printf '|https://x.com\nFixed Name|https://fixed.com\n' >"$TEST_DIR/yad-seq"
 export MOCK_YAD_SEQ_FILE="$TEST_DIR/yad-seq"
 rm -f "$XDG_FAKE_LOG"
-ROFI_RETV=10 ROFI_INFO=id-1 _main
+ROFI_RETV=11 ROFI_INFO=id-1 _main
 wait
 unset MOCK_YAD_SEQ_FILE
 assert_eq "$(jq -r '.links[] | select(.id=="id-1") | .name' "$CONFIG")" "Fixed Name" "编辑: 空 name 校验后重开表单并写入"
 assert_eq "$(jq -r '.links[] | select(.id=="id-1") | .url' "$CONFIG")" "https://fixed.com" "编辑: 重开表单后的 url 写入"
 assert_file_has "$XDG_FAKE_LOG" "-u critical" "编辑: 空 name 触发 critical 通知"
 
-# ---- Task 4: 删除 (RETV=11) ----
+# ---- Task 4: 删除 (RETV=12 / Alt+3; Shift+Delete=3) ----
 export MOCK_ROFI_OUTPUT="No"
-ROFI_RETV=11 ROFI_INFO=id-1 _main
+ROFI_RETV=12 ROFI_INFO=id-1 _main
 wait
 unset MOCK_ROFI_OUTPUT
 assert_eq "$(jq -r '.links | length' "$CONFIG")" "2" "删除: 确认 No 不删除"
 
 export MOCK_ROFI_OUTPUT="Yes"
-ROFI_RETV=11 ROFI_INFO=id-1 _main
+ROFI_RETV=12 ROFI_INFO=id-1 _main
 wait
 unset MOCK_ROFI_OUTPUT
 assert_eq "$(jq -r '.links | length' "$CONFIG")" "1" "删除: 确认 Yes 删除"
 assert_eq "$(jq -r 'any(.links[]?; .id=="id-1")' "$CONFIG")" "false" "删除: id-1 已移除"
 assert_eq "$(jq -r '.links[0].id' "$CONFIG")" "id-2" "删除: 其他条目保留"
+
+# Shift+Delete (RETV=3) 仍是删除: 临时备份, 删完恢复供后续用例使用
+cp "$CONFIG" "$TEST_DIR/config.after-alt3.json"
+export MOCK_ROFI_OUTPUT="Yes"
+ROFI_RETV=3 ROFI_INFO=id-2 _main
+wait
+unset MOCK_ROFI_OUTPUT
+assert_eq "$(jq -r '.links | length' "$CONFIG")" "0" "Shift+Delete (RETV=3) 仍走删除"
+cp "$TEST_DIR/config.after-alt3.json" "$CONFIG"
 
 # ---- Task 5: 新增 (info=new) ----
 # mock xclip: 剪贴板预填源
@@ -589,7 +657,7 @@ unset MOCK_YAD_OUTPUT
 assert_eq "$(jq -r '.searcher | length' "$CONFIG")" "1" "新增 searcher: 非法 key 不写入"
 assert_file_has "$XDG_FAKE_LOG" "-u critical" "新增 searcher: 非法 key 触发 critical 通知"
 
-# ---- Task 8: searcher 编辑/删除/Enter (Alt+1/Alt+2, @key) ----
+# ---- Task 8: searcher 编辑/删除/Enter (Alt+2/Alt+3, @key) ----
 cat >"$CONFIG" <<'JSON'
 {"links":[
   {"name":"GitHub","url":"https://github.com","id":"id-1"}
@@ -598,9 +666,9 @@ cat >"$CONFIG" <<'JSON'
 ]}
 JSON
 
-# Alt+1 编辑: 改 key+名+URL, 保序, links 不变
+# Alt+2 编辑: 改 key+名+URL, 保序, links 不变
 export MOCK_YAD_OUTPUT="b|Bing|https://www.bing.com/search?q={key}"
-ROFI_RETV=10 ROFI_INFO='searcher|g' _main
+ROFI_RETV=11 ROFI_INFO='searcher|g' _main
 wait
 unset MOCK_YAD_OUTPUT
 assert_eq "$(jq -r '.searcher[0].key' "$CONFIG")" "b" "searcher 编辑: 改 key 写入"
@@ -608,7 +676,7 @@ assert_eq "$(jq -r '.searcher[0].name' "$CONFIG")" "Bing" "searcher 编辑: 改�
 assert_eq "$(jq -r '.searcher[0].url' "$CONFIG")" "https://www.bing.com/search?q={key}" "searcher 编辑: 改 URL 写入"
 assert_eq "$(jq -r '.links | length' "$CONFIG")" "1" "searcher 编辑: links 不变"
 
-# Alt+1 编辑撞 key (忽略大小写) → critical, 不写入
+# Alt+2 编辑撞 key (忽略大小写) → critical, 不写入
 cat >"$CONFIG" <<'JSON'
 {"links":[],"searcher":[
   {"key":"g","name":"Google","url":"https://www.google.com/search?q={key}"},
@@ -617,31 +685,31 @@ cat >"$CONFIG" <<'JSON'
 JSON
 export MOCK_YAD_OUTPUT="B|Bing2|https://www.bing.com/search?q={key}"
 rm -f "$XDG_FAKE_LOG"
-ROFI_RETV=10 ROFI_INFO='searcher|g' _main
+ROFI_RETV=11 ROFI_INFO='searcher|g' _main
 wait
 unset MOCK_YAD_OUTPUT
 assert_eq "$(jq -r '.searcher[0].key' "$CONFIG")" "g" "searcher 编辑: 撞 key 不写入"
 assert_file_has "$XDG_FAKE_LOG" "-u critical" "searcher 编辑: 撞 key 触发 critical 通知"
 
-# Alt+1 编辑撞名 (忽略大小写) → critical, 不写入
+# Alt+2 编辑撞名 (忽略大小写) → critical, 不写入
 export MOCK_YAD_OUTPUT="gg|BING|https://www.bing.com/search?q={key}"
 rm -f "$XDG_FAKE_LOG"
-ROFI_RETV=10 ROFI_INFO='searcher|g' _main
+ROFI_RETV=11 ROFI_INFO='searcher|g' _main
 wait
 unset MOCK_YAD_OUTPUT
 assert_eq "$(jq -r '.searcher[0].key' "$CONFIG")" "g" "searcher 编辑: 撞名不写入"
 assert_file_has "$XDG_FAKE_LOG" "-u critical" "searcher 编辑: 撞名触发 critical 通知"
 
-# Alt+1 编辑非法 key → critical, 不写入
+# Alt+2 编辑非法 key → critical, 不写入
 export MOCK_YAD_OUTPUT="bad key|Google|https://x.test/"
 rm -f "$XDG_FAKE_LOG"
-ROFI_RETV=10 ROFI_INFO='searcher|g' _main
+ROFI_RETV=11 ROFI_INFO='searcher|g' _main
 wait
 unset MOCK_YAD_OUTPUT
 assert_eq "$(jq -r '.searcher[0].key' "$CONFIG")" "g" "searcher 编辑: 非法 key 不写入"
 assert_file_has "$XDG_FAKE_LOG" "-u critical" "searcher 编辑: 非法 key 触发 critical 通知"
 
-# Alt+2 删除: No 不删 / Yes 删除, links 不变
+# Alt+3 删除: No 不删 / Yes 删除, links 不变
 cat >"$CONFIG" <<'JSON'
 {"links":[
   {"name":"GitHub","url":"https://github.com","id":"id-1"}
@@ -650,12 +718,12 @@ cat >"$CONFIG" <<'JSON'
 ]}
 JSON
 export MOCK_ROFI_OUTPUT="No"
-ROFI_RETV=11 ROFI_INFO='searcher|g' _main
+ROFI_RETV=12 ROFI_INFO='searcher|g' _main
 wait
 unset MOCK_ROFI_OUTPUT
 assert_eq "$(jq -r '.searcher | length' "$CONFIG")" "1" "searcher 删除: 确认 No 不删除"
 export MOCK_ROFI_OUTPUT="Yes"
-ROFI_RETV=11 ROFI_INFO='searcher|g' _main
+ROFI_RETV=12 ROFI_INFO='searcher|g' _main
 wait
 unset MOCK_ROFI_OUTPUT
 assert_eq "$(jq -r '.searcher | length' "$CONFIG")" "0" "searcher 删除: 确认 Yes 删除"
@@ -759,7 +827,7 @@ assert_eq "$(jq -c '.links[-1].tags' "$CONFIG")" '[]' "新增: Tags 留空 → �
 : >"$TEST_DIR/yad-args.log"
 export MOCK_YAD_LOG="$TEST_DIR/yad-args.log"
 export MOCK_YAD_OUTPUT="ChatGPT|https://chatgpt.com|new/ai"
-ROFI_RETV=10 ROFI_INFO=tag-1 _main
+ROFI_RETV=11 ROFI_INFO=tag-1 _main
 wait
 unset MOCK_YAD_LOG MOCK_YAD_OUTPUT
 assert_file_has_lit "$TEST_DIR/yad-args.log" "ai/chat" "编辑: 表单预填现有 tags"
@@ -935,14 +1003,14 @@ rm -f "$XDG_FAKE_LOG"
 ROFI_INFO='bm|https://example.com/high' ROFI_RETV=1 _main
 wait
 wait_for_log "$XDG_FAKE_LOG" "OPEN:https://example.com/high" "dispatch: bm| 打开"
-# Alt+1/Alt+2 守卫: CONFIG 不变 (hist|/bm| 只读 + browse-*/back 导航行)
+# Alt+1/2/3 守卫: CONFIG 不变 (hist|/bm| 只读 + browse-*/back 导航行)
 before=$(md5sum "$CONFIG" | cut -d' ' -f1)
 ROFI_INFO='hist|https://example.com/high' ROFI_RETV=10 _main
 ROFI_INFO='bm|https://example.com/high' ROFI_RETV=11 _main
-ROFI_INFO='browse-hist' ROFI_RETV=10 _main
-ROFI_INFO='back' ROFI_RETV=11 _main
+ROFI_INFO='browse-hist' ROFI_RETV=12 _main
+ROFI_INFO='back' ROFI_RETV=3 _main
 wait
-assert_eq "$(md5sum "$CONFIG" | cut -d' ' -f1)" "$before" "守卫: Alt+1/Alt+2 不改 CONFIG"
+assert_eq "$(md5sum "$CONFIG" | cut -d' ' -f1)" "$before" "守卫: Alt+1/2/3 不改 CONFIG"
 
 # _handle_input: ^ 最佳命中 / * 书签 / 回退 / 独立 ^ no-op / LIKE 转义
 printf '{"links":[],"searcher":[{"name":"g","url":"https://g.test/s?q={key}"}]}' >"$CONFIG"

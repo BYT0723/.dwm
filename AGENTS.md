@@ -202,7 +202,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 
 | 函数               | 调用者                                                                 |
 | ------------------ | ---------------------------------------------------------------------- |
-| `_main()`          | 主入口 (按 ROFI_RETV 分派: 0=主菜单, 1=选中/下钻/返回, 2=自定义输入, 3/11=删除 (searcher\|* → _delete_searcher), 10=编辑 (searcher\|* → _edit_searcher)) |
+| `_main()`          | 主入口 (按 ROFI_RETV 分派: 0=主菜单, 1=选中/下钻/返回, 2=自定义输入, 3/12=删除 (searcher\|* → _delete_searcher), 10=Alt+1 选应用打开 (_open_with_browser), 11=Alt+2 编辑 (searcher\|* → _edit_searcher)) |
 | `_list()`          | _main (RETV=0 主菜单; _ensure_ids + _ensure_tags + _load + _ensure_icons (browser_hosts 恒空, 只预取 links/searcher) 后输出 links 行 (hit `name tags\0icon\x1f<png>\x1finfo\x1f<id>`, miss/fail 纯文本 `name tags\0info\x1f<id>`; tags 为 `_tags_markup` 生成的带色 #tag, 无 tag 时省略) + New/New Searcher 行 + `^ History`/`* Bookmarks` 浏览入口行 + searcher `@key (name)` 可选中行 (`@key (name)\0icon\x1f<png>\x1finfo\x1fsearcher\|<key>`, 无 icon 时 `@key (name)\0info\x1fsearcher\|<key>`; `(name)` 包 `<span weight='light' size='small'><i>` 弱化 (同 launcher drun-display-format 的 span 部分, 不加方括号); 缺 key 老数据回退 key=name) + `_list_footer main`; link name 与 tag 经 `_markup_escape` 转义 (footer 开了 markup-rows); 主菜单无 ^/* 明细行, 避免污染普通查询过滤; hit 判定内联 `[[ -f ]]` 避免 `$()` fork) |
 | `_list_hist()` / `_list_bm()` | _dispatch (RETV=1 info=browse-hist/bm; back 首行 + `_load_browser_rows` 历史/书签 `title — host\0info\x1fhist\|<url>` / `title — host\0info\x1fbm\|<url>` 行 (子菜单不带 ^/* 前缀) + `_list_footer hist|bm`; 有输出 → rofi 原地刷新不退出; 测试缝 `QUICKLINKS_NO_BROWSER` 非空时跳过浏览器行 (主菜单精确断言保持 hermetic)) |
 | `_list_footer()`   | _list/_list_hist/_list_bm (输出 `\0data\x1f<main\|hist\|bm>` (经 ROFI_DATA 回传供 _handle_input 判上下文) + `\0markup-rows\x1ftrue` (行文本按 Pango markup 解析, 行内用户数据须先 `_markup_escape`) + `\0use-hot-keys\x1ftrue`) |
@@ -219,20 +219,22 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `_dispatch()`      | _main (RETV=1 透参; info=new → _new_link, new-searcher → _new_searcher, browse-hist/bm → _list_hist/_list_bm (有输出 → rofi 原地刷新), back → _list, `hist\|*`/`bm\|*` → _open_url 直接打开, `searcher\|*` → _select_searcher (自带 key 直搜, 无 key 异步 module_input 取词), 否则按 id 打开) |
 | `_open_url()`      | _open_by_id, _handle_input, _dispatch (hist\|/bm\| 分支; xdg-open 后台执行, 外部程序必须 `( cmd & )` 否则 rofi 等待其输出; 空串守卫) |
 | `_open_by_id()`    | _dispatch (jq 查 URL → _open_url)                                      |
+| `_open_with_browser()` | _main (RETV=10/Alt+1; `hist\|*`/`bm\|*` 剥前缀取 URL, links 按 id 查 URL, searcher\|*/导航行 no-op → `_interact_async _browser_open <url>`) |
+| `_browser_open()`  | _open_with_browser (rofi 退出后执行: `yad --app text/html` 由 GIO 列出 text/html 关联应用, 选中输出可执行命令 → `( "<app>" <url> & )`; 取消/无输出 no-op) |
 | `_handle_input()`  | _main (RETV=2; 先按 ROFI_DATA 上下文补前缀 (hist/bm 子菜单内裸词自动补 `^`/`*`, 显式 ^/*/@ 不变); `^`/`*` 开头 → 剥前缀实时查历史/书签最佳命中并打开, 无关键词 no-op, 无命中/非 firefox 则整串(含前缀)落到下述搜索; is_url ? 补协议打开 : 搜索引擎搜索; 首 token `@key` 精确匹配(忽略大小写, key 优先+name 回退)命中 searcher → 用目标引擎, 未命中/无 @ → 默认 searcher[0], searcher 数组为空回退 SEARCH_ENGINE; 仅 `@key` 无搜索词不打开) |
 | `_build_search_url()` | _handle_input (jq @uri 编码搜索词替换 `{key}`; 无 `{key}` 追加 url 末尾; bash 参数展开花括号须转义 `\{key\}`) |
 | `_searcher_entry_by_key()` | _edit_searcher, _delete_searcher (key 优先+name 回退, 忽略大小写; 命中输出紧凑 JSON) |
 | `_searcher_url_by_key()` | _select_searcher, _select_searcher_form, _handle_input (key 优先+name 回退, 忽略大小写; 未命中输出空) |
-| `_interact_async()`| _edit_link, _delete_link, _new_link, _new_searcher, _edit_searcher, _delete_searcher, _select_searcher (后台子 shell 等 rofi 退出释放 grab 后执行命令 — script mode 下 rofi 存活期间 grab 键盘, 须先让 rofi 退出) |
+| `_interact_async()`| _open_with_browser, _edit_link, _delete_link, _new_link, _new_searcher, _edit_searcher, _delete_searcher, _select_searcher (后台子 shell 等 rofi 退出释放 grab 后执行命令 — script mode 下 rofi 存活期间 grab 键盘, 须先让 rofi 退出) |
 | `_write_json()`    | _ensure_ids, _edit_form, _delete_form, _new_form, _new_searcher_form (jq 表达式原子写回 CONFIG: 唯一 tmp + mv, 避免并发写 .tmp 冲突) |
-| `_edit_link()`     | _main (RETV=10; `hist\|*`/`bm\|*`/browse-*/back/searcher\|* 只读/导航/searcher no-op (searcher 走 _edit_searcher); 否则按 id 预填 name/url/tags (`/` 拼接) → _interact_async _edit_form) |
+| `_edit_link()`     | _main (RETV=11/Alt+2; `hist\|*`/`bm\|*`/browse-*/back/searcher\|* 只读/导航/searcher no-op (searcher 走 _edit_searcher); 否则按 id 预填 name/url/tags (`/` 拼接) → _interact_async _edit_form) |
 | `_edit_form()`     | _interact_async (表单录入 + 按 id 替换写库, 保留 id; tags 为 `_LINK_TAGS` JSON 数组) |
-| `_delete_link()`   | _main (RETV=3/11; `hist\|*`/`bm\|*`/browse-*/back/searcher\|* 只读/导航/searcher no-op (searcher 走 _delete_searcher); 否则按 id 取名字 → _interact_async _delete_form) |
+| `_delete_link()`   | _main (RETV=3/12; `hist\|*`/`bm\|*`/browse-*/back/searcher\|* 只读/导航/searcher no-op (searcher 走 _delete_searcher); 否则按 id 取名字 → _interact_async _delete_form) |
 | `_delete_form()`   | _interact_async (module_confirm 确认后 jq 删除 + notify)               |
-| `_edit_searcher()` | _main (RETV=10 searcher\|* 分支; 按 key 忽略大小写定位 (含 name 回退) → _interact_async _edit_searcher_form) |
+| `_edit_searcher()` | _main (RETV=11 searcher\|* 分支; 按 key 忽略大小写定位 (含 name 回退) → _interact_async _edit_searcher_form) |
 | `_edit_searcher_loop()` | _new_searcher_form, _edit_searcher_form (searcher 专属三字段 Key/Name/URL 录入 + 非空/URL 校验循环; 白名单/判重由调用方单次判定) |
 | `_edit_searcher_form()` | _interact_async (三字段录入 + 白名单 + key/name 各自忽略大小写撞名校验 (自身放行) + 按旧 key 忽略大小写替换写库, 保序) |
-| `_delete_searcher()` | _main (RETV=3/11 searcher\|* 分支; 按 key 忽略大小写定位 (含 name 回退) → _interact_async _delete_searcher_form) |
+| `_delete_searcher()` | _main (RETV=3/12 searcher\|* 分支; 按 key 忽略大小写定位 (含 name 回退) → _interact_async _delete_searcher_form) |
 | `_delete_searcher_form()` | _interact_async (module_confirm 确认后 jq 忽略大小写删除 + notify) |
 | `_select_searcher()` | _dispatch (searcher\|* 分支; 一律 _interact_async _select_searcher_form (RETV=1 行文本不可解析); 有词搜索走 RETV=2) |
 | `_select_searcher_form()` | _interact_async (module_input 取词, 取消/空词 no-op, 否则用该引擎搜索) |
@@ -345,7 +347,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `module_sub_rofi()`   | module.sh (handle_network, handle_bluetooth, handle_audio_output 的子菜单), sddm.sh (handle_set_theme, handle_set_config 的子菜单), scrcpy.sh (handle_lan_scan 的子菜单), wallpaper.sh (monitor_selection / handle_group / handle_property 的子菜单), sing-box.sh (主菜单), yt-dlp-wrapper.sh (格式/清晰度子菜单); 第三参可选 ellipsize 模式 `start\|middle\|end` (默认不传, rofi 默认 end), 长行截断时用 middle 可保留右侧 value |
 | `module_input()`      | yt-dlp-wrapper.sh (URL 输入框), wallpaper.sh (handle_group 组名输入), scrcpy.sh (handle_wireless_connect/pair 地址+码输入, handle_lan_scan 配对码输入经 _pair_with_addr)                                                                                                                                                                 |
 | `module_multi_rofi()` | wallpaper.sh (handle_group 组成员多选)                                                                                                                                                                                                                                                               |
-| `module_confirm()`   | quicklinks-mode.sh (_delete_link Alt+2 删除确认) |
+| `module_confirm()`   | quicklinks-mode.sh (_delete_link Alt+3 删除确认) |
 
 ### rofi/scripts/dunst-menu.sh
 
