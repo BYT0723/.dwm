@@ -43,7 +43,7 @@ tools/calendar.sh ──sources──► utils/notify.sh
 tools/keyboard.sh ──sources──► utils/notify.sh
 tools/volume.sh ──sources──► utils/notify.sh
 tools/touchpad.sh ──sources──► 无外部脚本
-tools/avtool.sh ──sources──► 无外部脚本 (organize_av.sh + check_rescrape.sh 合并); ──requires─► curl, jq, rsync; organize 子命令查演员走 metatube 本地服务, check/identify 子命令走 Jellyfin API (识别逻辑:按文件名搜索并自动应用番号精确命中,check --fix 与 identify 共用 _identify_one)
+tools/avtool.sh ──sources──► 无外部脚本 (organize_av.sh + check_rescrape.sh 合并); ──requires─► curl, jq, rsync; organize 子命令演员解析优先 av-wiki WordPress REST (`/wp-json/wp/v2/posts?slug=<番号小写>`, 取 `AV女優名` 的 `<a>` 文本, 只含女优, 多人→_共演), 未命中回退 metatube `/v1/movies/search` 按番号聚合搜索 (只取 number/id 精确命中、演员最多; JavBus 常缺演员而 DUGA 等源有), 再回退直查 `JavBus/<code>`; check/identify 子命令走 Jellyfin API (识别逻辑:按文件名搜索并自动应用番号精确命中,check --fix 与 identify 共用 _identify_one)
 utils/form.sh ──sources──► 无外部脚本; ──requires─► jq, yad (优先) / zenity (fallback); 环境变量 FORM_BACKEND/FORM_CSS/FORM_WIDTH/FORM_FONT (yad 字体)/FORM_TITLE (对话框标题)
 utils/url.sh ──sources──► 无外部脚本
 utils/string.sh ──sources──► 无外部脚本
@@ -954,6 +954,12 @@ calendar-lunar|󰃚|Lunar Calendar|
 
 - **录屏麦克风只有左声道已修复 (aux0 未上混)**: 本机 PCM2902 单声道 USB 声卡 (`s16le 1ch`) 的 PipeWire channel map 是 `aux0` 而非标准 `MONO`; `module-loopback` 把 `aux0` 混入立体声 `screencast_sink` 时只映射到 front-left, 右声道静音 (桌面 loopback 源是 `FL,FR` 故正常)。实测 `AUX0→stereo` 右声道 -91 dB, `MONO→stereo` 左右均 -21 dB; `remix=true` / `channels=2` 均无效。修复: `setup_virtual_devices` 检测默认源为 1ch 时给麦克风 loopback 追加 `channels=1 channel_map=mono`, 由 PipeWire 按 mono 上混到左右 (每声道约 -6 dB, 总能量守恒; 立体声源不降混)。测试缝 `SCREENCAST_NO_DISPATCH=1`, 回归测试 `tests/screencast-mic-mono_test.sh`
 - **scrcpy 横屏时上下划失效已修复 (wm size 不跟旋转)**: `_swipe` 每次按键都重查 `wm size`, 触发点本身是动态的; 病根是 `wm size` 返回自然方向尺寸 (真机验证: 横屏时仍 `1200x2670`), 而 `input swipe` 坐标系随旋转变化, 不交换 w/h 会发 y 越界坐标被系统静默忽略。修复: 新增 `_display_rotation()`, 只信 `displayId 0` 的 `mOverrideDisplayInfo` 行 (`, app W x H,` 判宽高 → `rotation N` 空格形式 → 老格式 `mCurrentRotation=` 兜底); 曾误命中 `displayShape{... rotation=0 ...}` 等静态段致横屏恒判 0 (第一版在真机上复现)。回归测试 `tests/scrcpy-swipe_test.sh` R12-R15 锁真机格式 (第一版 R12/R13 FAIL)
+
+### AV 归类（avtool.sh organize）
+
+- **部分有演员的作品仍落 `_未识别` 已修复 (演员源与计数)**: ① `fetch_one` 原只查 metatube `JavBus/<code>`, JavBus 对不少作品 (如 PRED-399、HUNTB 系列) 页面本身写「女優の情報なし」, 演员为空 → 分不了类; 且 DUGA 可能把角色名当演员 (HAWA-319 返回 `わか`, 真名是 `美園和花`)。现演员解析优先级改为 **av-wiki WordPress REST** (`/wp-json/wp/v2/posts?slug=<番号小写>`, 取 `AV女優名` 的 `<a>` 文本, 只含女优, 多人 → `_共演`) → metatube `/v1/movies/search` 聚合搜索 (number/id 精确命中、演员最多) → 直查 `JavBus/<code>`。② `有演员番号 N/M` 原用 map 文件是否非空计数, 把「只有片名、无演员」也算成有演员, 造成「能识别但不动」的错觉; 现只统计演员数 > 0。回归测试 `tests/avtool-organize_test.sh` (A/G/H 旧代码 FAIL)
+- av-wiki 是第三方站点兜底, 命中失败/限流时自动回退 metatube, 不影响原流程; 番号 slug 直接小写 (`nhdtb-95001`), 站点无该条目时 REST 返回 `[]`。
+
 
 ## 编码准则
 

@@ -63,8 +63,36 @@ _identify_one() {
 
 # ---------------------------------------------------------------- organize
 # 单个番号 → 写 $TMPD/map/<CODE> 内容为: 人数|首位演员 (查无则空文件)
+# 演员来源优先级: av-wiki (手工整理, 只含女优) → metatube 聚合搜索 → 直查 JavBus
+#   - JavBus 对部分条目演员为空
+#   - DUGA 可能把角色名当演员 (如 HAWA-319 的 "わか" 实际是 美園和花)
 fetch_one() {
-  local code=$1 lazy out n first title
+  local code=$1 lazy slug out line n first title dd name
+  slug=$(printf '%s' "$code" | tr '[:upper:]' '[:lower:]')
+  out=$(curl -s -m 15 --get --data-urlencode "slug=$slug" "$AVWIKI/wp-json/wp/v2/posts" 2>/dev/null)
+  dd=$(printf '%s' "$out" | jq -r 'try (.[0].content.rendered | capture("(?s)<dt>AV女優名</dt>\\s*<dd>(?<dd>.*?)</dd>").dd) catch empty' 2>/dev/null)
+  n=0; first=""
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    n=$((n + 1)); [ -z "$first" ] && first=$name
+  done < <(printf '%s' "$dd" | grep -o '<a[^>]*>[^<]*</a>' | sed 's/<[^>]*>//g')
+  if [ "$n" -gt 0 ]; then
+    printf '%s|%s' "$n" "$first" > "$TMPD/map/$code"
+    return 0
+  fi
+  out=$(curl -s -m 25 --get --data-urlencode "q=$code" "$META/v1/movies/search" 2>/dev/null)
+  line=$(printf '%s' "$out" | jq -r --arg code "$code" '
+    [.data[]? | select(((.number // .id // "") | ascii_upcase) == $code)]
+    | sort_by(-((.actors // []) | length))
+    | .[0] // empty
+    | [(.actors // [] | length), (.actors[0] // ""), (.title // "")] | @tsv' 2>/dev/null)
+  if [ -n "$line" ]; then
+    IFS=$'\t' read -r n first title <<< "$line"
+    if [ "$n" -gt 0 ]; then
+      printf '%s|%s' "$n" "$first" > "$TMPD/map/$code"
+      return 0
+    fi
+  fi
   for lazy in True False; do
     out=$(curl -s -m 25 "$META/v1/movies/JavBus/$code?lazy=$lazy" 2>/dev/null) || continue
     [ "$(printf '%s' "$out" | jq -r '.data // empty | (.actors // [] | length), (.title // "")' 2>/dev/null | head -1)" != "" ] || continue
@@ -76,14 +104,18 @@ fetch_one() {
       return 0
     fi
   done
-  : > "$TMPD/map/$code"   # 标记已查无
+  if [ -n "$line" ]; then
+    printf '0|' > "$TMPD/map/$code"   # 聚合搜索有片名但无演员
+  else
+    : > "$TMPD/map/$code"             # 标记已查无
+  fi
 }
 
 cmd_organize() {
   [ $# -ge 2 ] || { echo "用法: $0 organize SRC DST [--copy] [--dry-run] [--metatube URL] [--workers N]" >&2; return 2; }
   local SRC=$1 DST=$2; shift 2
   DST=${DST%/}; [ -z "$DST" ] && DST=/
-  local COPY=0 DRY=0 META="http://localhost:8085" WORKERS=8
+  local COPY=0 DRY=0 META="http://localhost:8085" WORKERS=8 AVWIKI="${AVWIKI:-https://av-wiki.net}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --copy) COPY=1 ;;
@@ -112,7 +144,7 @@ cmd_organize() {
   TMPD=$(mktemp -d) || return 3
   trap 'rm -rf "$TMPD"' EXIT
   export -f fetch_one
-  export META TMPD
+  export META TMPD AVWIKI
 
   mkdir -p "$TMPD/map"
   echo "扫描到视频 ${#VIDS[@]} 个"
@@ -122,16 +154,20 @@ cmd_organize() {
   mapfile -t CODES < <(for v in "${VIDS[@]}"; do candidates "$(basename "$v")"; done | awk '!seen[$0]++')
   printf '%s\n' "${CODES[@]}" | xargs -P "$WORKERS" -I{} bash -c 'fetch_one "$@"' _ {}
   local ok
-  ok=$(grep -l . "$TMPD/map/"* 2>/dev/null | wc -l)
+  ok=$(awk -F'|' 'FNR==1 && $1+0>0 {c++} END{print c+0}' "$TMPD/map/"* 2>/dev/null)
   echo "有演员番号 $ok/${#CODES[@]}"
 
-  local done_n=0 skipped=0 i=0 n=${#VIDS[@]} src fn sub hit content cnt first dst gb OPS
+  local done_n=0 skipped=0 i=0 n=${#VIDS[@]} src fn sub hit fb mcnt content cnt first dst gb OPS
   for src in "${VIDS[@]}"; do
     fn=$(basename "$src")
-    sub="_未识别"; hit=""
+    sub="_未识别"; hit=""; fb=""
     while IFS= read -r c; do
-      if [ -s "$TMPD/map/$c" ]; then hit=$c; break; fi
+      [ -s "$TMPD/map/$c" ] || continue
+      mcnt=$(<"$TMPD/map/$c"); mcnt=${mcnt%%|*}
+      if [ "${mcnt:-0}" -gt 0 ] 2>/dev/null; then hit=$c; break; fi
+      [ -z "$fb" ] && fb=$c   # 无演员候选兜底(片名命中但 JavBus/其他源都缺演员)
     done < <(candidates "$fn")
+    [ -z "$hit" ] && hit=$fb
     if [ -n "$hit" ]; then
       content=$(cat "$TMPD/map/$hit")
       cnt=${content%%|*}; first=${content#*|}
