@@ -488,7 +488,9 @@ class TrayItem:
 
     def _on_call(self, conn, sender, path, iface, method, params, inv):
         if method == "Get":
-            name = params.unpack()[0]
+            # Properties.Get 的参数是 (interface, property): 属性名在末尾。
+            # 取 [0] 会拿到接口名 → 永远回退空串, snixembed 的 NewIcon 更新失效。
+            name = params.unpack()[-1]
             inv.return_value(GLib.Variant("(v)", (self._props().get(name, GLib.Variant("s", "")),)))
         elif method == "GetAll":
             inv.return_value(GLib.Variant("(a{sv})", (self._props(),)))

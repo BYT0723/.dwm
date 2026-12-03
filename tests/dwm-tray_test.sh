@@ -206,6 +206,21 @@ dt.compute("notify", COLORS)
 elapsed = time.monotonic() - t0
 check(f"G6 dunstctl 卡死时限时返回 ({elapsed:.2f}s)", elapsed < 2.5)
 
+# G7: Properties.Get 的参数是 (interface, property), 必须取 property 名。
+# snixembed 的 NewIcon 更新走单属性 Get, 取错参数会让图标永远停在首帧 (角标不更新)。
+class _Inv:
+    def __init__(self):
+        self.value = None
+
+    def return_value(self, v):
+        self.value = v
+
+inv = _Inv()
+dt.TrayItem("notify")._on_call(
+    None, None, "/StatusNotifierItem", "org.freedesktop.DBus.Properties",
+    "Get", dt.GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Id")), inv)
+eq("G7 Get(interface, property) 返回 Id", inv.value.unpack(), ("dwm-tray-notify",))
+
 # ---------- H. proxy pgrep 回退 ----------
 print("H. proxy fallback")
 try:
