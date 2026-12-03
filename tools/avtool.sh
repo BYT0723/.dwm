@@ -157,7 +157,7 @@ cmd_organize() {
   ok=$(awk -F'|' 'FNR==1 && $1+0>0 {c++} END{print c+0}' "$TMPD/map/"* 2>/dev/null)
   echo "有演员番号 $ok/${#CODES[@]}"
 
-  local done_n=0 skipped=0 i=0 n=${#VIDS[@]} src fn sub hit fb mcnt content cnt first dst gb OPS
+  local done_n=0 skipped=0 i=0 n=${#VIDS[@]} src fn sub hit fb mcnt content cnt first dst gb OPS sdev ddev
   for src in "${VIDS[@]}"; do
     fn=$(basename "$src")
     sub="_未识别"; hit=""; fb=""
@@ -182,10 +182,17 @@ cmd_organize() {
     [ "$DRY" = 1 ] && continue
     mkdir -p "$DST/$sub"
     if [ -e "$dst" ]; then echo "  跳过(目标已存在)"; skipped=$((skipped+1)); continue; fi
-    if [ "$COPY" = 1 ]; then OPS=""; else OPS="--remove-source-files"; fi
-    # shellcheck disable=SC2086
-    rsync -a --ignore-existing $OPS --info=progress2 --human-readable "$src" "$dst" \
-      || { echo "传输失败: $src" >&2; continue; }
+    # 同设备用 rename(2) 直接移动, 不搬运数据; 跨设备或 --copy 才走 rsync
+    sdev=$(stat -c %d -- "$src" 2>/dev/null) || sdev=""
+    ddev=$(stat -c %d -- "$DST/$sub" 2>/dev/null) || ddev=""
+    if [ "$COPY" = 0 ] && [ -n "$sdev" ] && [ "$sdev" = "$ddev" ]; then
+      mv -- "$src" "$dst" || { echo "移动失败: $src" >&2; continue; }
+    else
+      if [ "$COPY" = 1 ]; then OPS=""; else OPS="--remove-source-files"; fi
+      # shellcheck disable=SC2086
+      rsync -a --ignore-existing $OPS --info=progress2 --human-readable "$src" "$dst" \
+        || { echo "传输失败: $src" >&2; continue; }
+    fi
     printf '%s\t%s\n' "$src" "$dst" >> "$DST/organize_av.log"
     done_n=$((done_n+1))
   done

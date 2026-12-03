@@ -959,6 +959,7 @@ calendar-lunar|󰃚|Lunar Calendar|
 
 - **部分有演员的作品仍落 `_未识别` 已修复 (演员源与计数)**: ① `fetch_one` 原只查 metatube `JavBus/<code>`, JavBus 对不少作品 (如 PRED-399、HUNTB 系列) 页面本身写「女優の情報なし」, 演员为空 → 分不了类; 且 DUGA 可能把角色名当演员 (HAWA-319 返回 `わか`, 真名是 `美園和花`)。现演员解析优先级改为 **av-wiki WordPress REST** (`/wp-json/wp/v2/posts?slug=<番号小写>`, 取 `AV女優名` 的 `<a>` 文本, 只含女优, 多人 → `_共演`) → metatube `/v1/movies/search` 聚合搜索 (number/id 精确命中、演员最多) → 直查 `JavBus/<code>`。② `有演员番号 N/M` 原用 map 文件是否非空计数, 把「只有片名、无演员」也算成有演员, 造成「能识别但不动」的错觉; 现只统计演员数 > 0。回归测试 `tests/avtool-organize_test.sh` (A/G/H 旧代码 FAIL)
 - av-wiki 是第三方站点兜底, 命中失败/限流时自动回退 metatube, 不影响原流程; 番号 slug 直接小写 (`nhdtb-95001`), 站点无该条目时 REST 返回 `[]`。
+- **同盘移动也走 rsync 完整拷贝已优化**: `organize` 原无条件 `rsync -a --remove-source-files`, 源/目标同文件系统时仍完整读+写 (本机 `/mnt/private` 是 NTFS-3G/fuseblk, 更慢; 实测 64MB 文件 `mv` 3ms vs `rsync` 463ms)。现用 `stat -c %d` 比对源文件与目标目录设备号, 相同且非 `--copy` 时直接 `mv` (rename(2), 不搬运数据), 跨设备/`--copy` 仍回退 rsync; 目标已存在跳过、`organize_av.log` 记录与返回码语义不变。回归测试 `tests/avtool-organize_test.sh` I/J/K (旧代码 I 组 FAIL)
 
 
 ## 编码准则

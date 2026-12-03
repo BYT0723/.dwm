@@ -6,6 +6,11 @@
 #   D. 聚合搜索不可用 (404) 时回退直查 JavBus
 #   E. 多个源命中时取演员最多的结果 (→ _共演)
 #   F. "有演员番号" 只统计演员数 > 0 的番号
+#   G. av-wiki 优先于 MetaTube/DUGA (避免角色名当演员)
+#   H. av-wiki 多人 → _共演
+#   I. 同盘移动走 mv (不调用 rsync)
+#   J. 跨设备回退 rsync
+#   K. --copy 仍复制且保留源
 # 运行: bash tests/avtool-organize_test.sh
 
 set -uo pipefail
@@ -40,6 +45,14 @@ esac
 exit 0
 EOF
 chmod +x "$BIN/curl"
+
+# 默认 rsync 直接失败: 同盘 mv 若误走 rsync 会暴露 (I 组)
+cat >"$BIN/rsync" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${RSYNC_LOG:-/dev/null}"
+exit 1
+EOF
+chmod +x "$BIN/rsync"
 
 # run_case <name> <file> <search-json> <javbus-json> ; 输出 stdout
 run_case() {
@@ -112,6 +125,66 @@ echo "== H: av-wiki 多人 → _共演 =="
 out=$(run_case H PRED-399.mp4 '{"error":{"code":404,"message":"info not found"}}' "$JAVBUS_NONE" \
     "$(avwiki_json 甲 乙)")
 check "av-wiki 多人 → _共演" 'grep -q -- "-> ./_共演/PRED-399.mp4" <<<"$out"'
+
+# ---- 真实移动路径 (I/J/K): 不 dry-run ----
+WORK_RSYNC="$TMPD/workbin-move"; mkdir -p "$WORK_RSYNC"
+cat >"$WORK_RSYNC/rsync" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${RSYNC_LOG:-/dev/null}"
+args=("$@"); dst=${args[-1]}; src=${args[-2]}
+cp -a -- "$src" "$dst" || exit 1
+case " $* " in *" --remove-source-files "*) rm -f -- "$src" ;; esac
+EOF
+chmod +x "$WORK_RSYNC/rsync"
+
+STAT_BIN="$TMPD/statbin"; mkdir -p "$STAT_BIN"
+cat >"$STAT_BIN/stat" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = "-c" ] && [ "$2" = "%d" ]; then
+    case "${!#}" in */dst/*) echo 222 ;; *) echo 111 ;; esac
+    exit 0
+fi
+exec /usr/bin/stat "$@"
+EOF
+chmod +x "$STAT_BIN/stat"
+
+seed_move_case() {
+    SRCROOT="$TMPD/real/$1/src"; DSTROOT="$TMPD/real/$1/dst"
+    mkdir -p "$SRCROOT" "$DSTROOT"
+    printf 'payload' >"$SRCROOT/PRED-399.mp4"
+    avwiki_json 白桃はな >"$TMPD/$1.avwiki.json"
+    : >"$TMPD/$1.search.json"; : >"$TMPD/$1.javbus.json"
+}
+run_real() { # <name> <binpath> [extra args...]
+    local name=$1 binp=$2; shift 2
+    RSYNC_LOG="$TMPD/$name.rsync" \
+        AVWIKI_FIXTURE="$TMPD/$name.avwiki.json" \
+        SEARCH_FIXTURE="$TMPD/$name.search.json" \
+        JAVBUS_FIXTURE="$TMPD/$name.javbus.json" \
+        PATH="$binp:$BIN:$PATH" bash "$AVTOOL" organize "$SRCROOT" "$DSTROOT" "$@" 2>&1
+}
+
+echo "== I: 同盘移动走 mv, 不调用 rsync =="
+seed_move_case I
+out=$(run_real I "$BIN")
+check "源文件已移走" '[ ! -e "$SRCROOT/PRED-399.mp4" ]'
+check "目标文件存在" '[ -e "$DSTROOT/白桃はな/PRED-399.mp4" ]'
+check "未调用 rsync" '[ ! -s "$TMPD/I.rsync" ]'
+check "移动日志已写" 'grep -q "白桃はな/PRED-399.mp4" "$DSTROOT/organize_av.log"'
+
+echo "== J: 跨设备回退 rsync =="
+seed_move_case J
+out=$(run_real J "$STAT_BIN:$WORK_RSYNC")
+check "跨设备调用 rsync" '[ -s "$TMPD/J.rsync" ]'
+check "源已删除" '[ ! -e "$SRCROOT/PRED-399.mp4" ]'
+check "目标存在" '[ -e "$DSTROOT/白桃はな/PRED-399.mp4" ]'
+
+echo "== K: --copy 仍复制且保留源 =="
+seed_move_case K
+out=$(run_real K "$WORK_RSYNC" --copy)
+check "copy 调用 rsync" '[ -s "$TMPD/K.rsync" ]'
+check "copy 保留源" '[ -e "$SRCROOT/PRED-399.mp4" ]'
+check "copy 目标存在" '[ -e "$DSTROOT/白桃はな/PRED-399.mp4" ]'
 
 echo
 if [ "$FAIL" = 0 ]; then
