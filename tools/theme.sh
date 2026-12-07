@@ -22,13 +22,13 @@ get_cursor_config() {
         '.[$mode].cursor[$key] // .cursor[$key] // empty' "$THEME_CONF"
 }
 
+# 写一行 key=value: 先删掉全部同类旧行再追加一条。
+# 用"删除+追加"而不是原地替换, 是为了兼容 lxappearance/KDE 写出的 `key = value`
+# 格式, 并把历史重复键收敛成一条 (同一文件多次写不会累积)。
 _ensure_config_line() {
     local file="$1" search="$2" replacement="$3"
-    if grep -q "$search" "$file" 2>/dev/null; then
-        sed -i "s|$search|$replacement|" "$file"
-    else
-        echo "$replacement" >>"$file"
-    fi
+    [ -f "$file" ] && sed -i "\|$search|d" "$file" 2>/dev/null
+    printf '%s\n' "$replacement" >>"$file"
 }
 
 # _ensure_config_line 的 ini 版: 按 [section] 归属写键
@@ -267,16 +267,18 @@ set_gtk_theme() {
     local gtk3_cfg="$HOME/.config/gtk-3.0/settings.ini"
     local gtk4_cfg="$HOME/.config/gtk-4.0/settings.ini"
 
-    _ensure_config_line "$gtk2_cfg" '^gtk-theme-name=.*' 'gtk-theme-name="'"$theme"'"'
-    _ensure_config_line "$gtk2_cfg" '^gtk-icon-theme-name=.*' 'gtk-icon-theme-name="'"$icon_theme"'"'
-    [ -n "$cursor_theme" ] && _ensure_config_line "$gtk2_cfg" '^gtk-cursor-theme-name.*' 'gtk-cursor-theme-name="'"$cursor_theme"'"'
-    [ -n "$cursor_size" ] && _ensure_config_line "$gtk2_cfg" '^gtk-cursor-theme-size.*' "gtk-cursor-theme-size=$cursor_size"
+    # 正则容忍 `key=value` 与 `key = "value"` 两种写法 (后者由 lxappearance 等 GUI 工具写出),
+    # 否则匹配不到会追加重复键 (GTK2 靠后写覆盖侥幸生效, 但文件状态不可信)
+    _ensure_config_line "$gtk2_cfg" '^gtk-theme-name[[:space:]]*=.*' 'gtk-theme-name="'"$theme"'"'
+    _ensure_config_line "$gtk2_cfg" '^gtk-icon-theme-name[[:space:]]*=.*' 'gtk-icon-theme-name="'"$icon_theme"'"'
+    [ -n "$cursor_theme" ] && _ensure_config_line "$gtk2_cfg" '^gtk-cursor-theme-name[[:space:]]*=.*' 'gtk-cursor-theme-name="'"$cursor_theme"'"'
+    [ -n "$cursor_size" ] && _ensure_config_line "$gtk2_cfg" '^gtk-cursor-theme-size[[:space:]]*=.*' "gtk-cursor-theme-size=$cursor_size"
     for conf in "$gtk3_cfg" "$gtk4_cfg"; do
         if [ -f "$conf" ] && grep -q '^\[Settings\]' "$conf" 2>/dev/null; then
-            _ensure_config_line "$conf" '^gtk-theme-name=.*' "gtk-theme-name=$theme"
-            _ensure_config_line "$conf" '^gtk-icon-theme-name=.*' "gtk-icon-theme-name=$icon_theme"
-            [ -n "$cursor_theme" ] && _ensure_config_line "$conf" '^gtk-cursor-theme-name=.*' "gtk-cursor-theme-name=$cursor_theme"
-            [ -n "$cursor_size" ] && _ensure_config_line "$conf" '^gtk-cursor-theme-size=.*' "gtk-cursor-theme-size=$cursor_size"
+            _ensure_config_line "$conf" '^gtk-theme-name[[:space:]]*=.*' "gtk-theme-name=$theme"
+            _ensure_config_line "$conf" '^gtk-icon-theme-name[[:space:]]*=.*' "gtk-icon-theme-name=$icon_theme"
+            [ -n "$cursor_theme" ] && _ensure_config_line "$conf" '^gtk-cursor-theme-name[[:space:]]*=.*' "gtk-cursor-theme-name=$cursor_theme"
+            [ -n "$cursor_size" ] && _ensure_config_line "$conf" '^gtk-cursor-theme-size[[:space:]]*=.*' "gtk-cursor-theme-size=$cursor_size"
         else
             mkdir -p "$(dirname "$conf")"
             {
@@ -313,6 +315,9 @@ set_gtk_theme() {
         local cs="prefer-$mode"
         gsettings set org.gnome.desktop.interface color-scheme "$cs" ||
             system-notify normal "Theme Sync" "gsettings color-scheme 设置失败, portal 通道未生效"
+        # gtk-theme: XSETTINGS 缺失 (沙箱应用/portal 转发) 时 GTK 回退到该键,
+        # 不同步会与 ~/.xsettingsd 广播值长期不一致 (同一桌面两套主题名)
+        gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null
         # 光标: GTK/Firefox 经 XSETTINGS 未命中时回退到 gsettings, 必须与 theme.json 对齐
         # (否则 Xcursor.size=24 而 Firefox=36, 差 1.5x)
         gsettings set org.gnome.desktop.interface icon-theme "$icon_theme" 2>/dev/null

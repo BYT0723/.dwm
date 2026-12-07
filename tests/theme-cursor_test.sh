@@ -101,6 +101,23 @@ set_gtk_theme light
 check "s5 gtk3 无光标行" '! grep -q "cursor" "$HOME/.config/gtk-3.0/settings.ini"'
 check "s5 xsettingsd 无光标行" '! grep -q "Cursor" "$HOME/.xsettingsd"'
 
+# ---------- 场景 6: 历史 `key = value` 格式/重复键 → 收敛为唯一行, 并同步 gsettings gtk-theme ----------
+write_conf '{"cursor":{"theme":"G-Theme","size":28},"light":{"gtk":"L-Theme","icon":"L-Icon"},"dark":{"gtk":"D-Theme","icon":"D-Icon"}}'
+reset_out
+printf '%s\n' \
+    'gtk-theme-name = "Old-Theme"' \
+    'gtk-icon-theme-name = "Old-Icon"' \
+    'gtk-font-name = "Some Font 12"' \
+    'gtk-theme-name = "Another-Old"' >"$HOME/.gtkrc-2.0"
+set_gtk_theme light
+check "s6 gtk2 theme 收敛为唯一新值" '[ "$(grep -c "^gtk-theme-name" "$HOME/.gtkrc-2.0")" = "1" ] && grep -qx "gtk-theme-name=\"L-Theme\"" "$HOME/.gtkrc-2.0"'
+check "s6 gtk2 icon 收敛为唯一新值" '[ "$(grep -c "^gtk-icon-theme-name" "$HOME/.gtkrc-2.0")" = "1" ] && grep -qx "gtk-icon-theme-name=\"L-Icon\"" "$HOME/.gtkrc-2.0"'
+check "s6 gtk2 无关键保留" 'grep -q "Some Font 12" "$HOME/.gtkrc-2.0"'
+check "s6 gtk2 无旧值残留" '! grep -q "Old-Theme\|Another-Old\|Old-Icon" "$HOME/.gtkrc-2.0"'
+check "s6 gsettings gtk-theme 同步" 'grep -qx "set org.gnome.desktop.interface gtk-theme L-Theme" "$GSETTINGS_LOG"'
+set_gtk_theme light
+check "s6 重复 apply 不累积" '[ "$(grep -c "^gtk-theme-name" "$HOME/.gtkrc-2.0")" = "1" ]'
+
 rm -rf "$T_HOME"
 export HOME="$REAL_HOME"
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME FAIL"
