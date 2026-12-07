@@ -221,6 +221,39 @@ dt.TrayItem("notify")._on_call(
     "Get", dt.GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Id")), inv)
 eq("G7 Get(interface, property) 返回 Id", inv.value.unpack(), ("dwm-tray-notify",))
 
+# G8-G11: 右键弹菜单必须等按键松开。右键按下时 snixembed 持有指针的隐式 grab,
+# 跨进程的 GtkMenu 抢不到 grab 会立刻被 GTK 收掉 —— 真人右键(按住 >50ms)表现为
+# 没反应, 只有瞬时 press+release (xdotool click) 才碰巧能弹。
+print("G8-G11 context menu popup (implicit grab)")
+item = dt.TrayItem("mpd")
+pops = []
+item._popup = lambda x, y: pops.append((x, y))
+dt._button_held = lambda: True
+soon = dt.GLib.get_monotonic_time() + 10 ** 6
+eq("G8 按住时暂不弹", item._popup_when_released(10, 20, soon), dt.GLib.SOURCE_CONTINUE)
+check("G9 按住时未调用 _popup", pops == [])
+dt._button_held = lambda: False
+eq("G10 松开后弹出", item._popup_when_released(10, 20, soon), dt.GLib.SOURCE_REMOVE)
+eq("G10b 坐标透传", pops, [(10, 20)])
+dt._button_held = lambda: True
+pops.clear()
+eq("G11 超过上限兜底仍弹一次",
+   item._popup_when_released(11, 21, dt.GLib.get_monotonic_time() - 1),
+   dt.GLib.SOURCE_REMOVE)
+eq("G11b 兜底坐标透传", pops, [(11, 21)])
+calls = []
+orig_timeout_add, orig_source_remove = dt.GLib.timeout_add, dt.GLib.source_remove
+dt.GLib.timeout_add = lambda ms, fn, *a: (calls.append("add"), 100 + len(calls))[1]
+dt.GLib.source_remove = lambda sid: calls.append(("rm", sid))
+item.popup_src = 0
+item._popup_later(1, 2)
+first = item.popup_src
+item._popup_later(3, 4)
+dt.GLib.timeout_add, dt.GLib.source_remove = orig_timeout_add, orig_source_remove
+eq("G12 连续右键取消上一次轮询", calls, ["add", ("rm", first), "add"])
+check("G13 ContextMenu 不再同步弹菜单",
+      "GLib.idle_add(self._popup" not in src and "self._popup_later(x, y)" in src)
+
 # ---------- H. proxy pgrep 回退 ----------
 print("H. proxy fallback")
 try:

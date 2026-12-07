@@ -43,6 +43,17 @@ LOCK_PATH = os.environ.get("DWM_TRAY_LOCK", "/tmp/dwm-status/tray.lock")
 ICON_SIZE = int(os.environ.get("DWM_TRAY_ICON_SIZE", "23"))
 STATUSCMD = os.path.join(HERE, "dwm-statuscmd.sh")
 
+# 右键按下期间, 收到 ButtonPress 的 snixembed 持有指针的隐式 grab; 此时在本
+# 进程弹 GtkMenu, GTK 抢不到 grab 会立刻把菜单收掉 —— 真人右键 (按住 >50ms)
+# 表现为"没反应", 而 xdotool 那种瞬时 press+release 反而能弹出来。点击事件只
+# 发给 snixembed, 这里收不到 ButtonRelease, 只能轮询 Gdk 的按键掩码, 等松手
+# 后再弹; 超过上限 (按键状态异常) 直接尝试一次。
+POPUP_POLL_MS = 20
+POPUP_GIVEUP_MS = 2000
+BUTTON_MASK = (Gdk.ModifierType.BUTTON1_MASK | Gdk.ModifierType.BUTTON2_MASK |
+               Gdk.ModifierType.BUTTON3_MASK | Gdk.ModifierType.BUTTON4_MASK |
+               Gdk.ModifierType.BUTTON5_MASK)
+
 IFACE = "org.kde.StatusNotifierItem"
 PATH = "/StatusNotifierItem"
 WATCHER_NAME = "org.kde.StatusNotifierWatcher"
@@ -221,6 +232,16 @@ def _pid_alive(pid):
     except OSError:
         return False
     return True
+
+
+def _button_held():
+    """指针仍有按键按下 (跨进程的隐式 grab 尚未释放)。取不到状态按未按下处理。"""
+    try:
+        pointer = Gdk.Display.get_default().get_default_seat().get_pointer()
+        _window, _x, _y, mask = Gdk.get_default_root_window().get_device_position(pointer)
+    except (AttributeError, TypeError):
+        return False
+    return bool(mask & BUTTON_MASK)
 
 
 def compute(key, colors):
@@ -457,6 +478,7 @@ class TrayItem:
         self.menu_key = key
         self.want_visible = False
         self.last = None
+        self.popup_src = 0
 
     # -- SNI 接口 --
     def _props(self):
@@ -484,7 +506,21 @@ class TrayItem:
             menu.append(item)
         menu.show_all()
         menu.popup(None, None, lambda _m, _x, _y, _d: (x, y, True), None, 0, 0)
-        return False
+
+    def _popup_later(self, x, y):
+        """等右键松开再弹 (见 POPUP_POLL_MS 注释)。重复调用只保留最后一次。"""
+        if self.popup_src:
+            GLib.source_remove(self.popup_src)
+        deadline = GLib.get_monotonic_time() + POPUP_GIVEUP_MS * 1000
+        self.popup_src = GLib.timeout_add(POPUP_POLL_MS, self._popup_when_released,
+                                          x, y, deadline)
+
+    def _popup_when_released(self, x, y, deadline):
+        if _button_held() and GLib.get_monotonic_time() < deadline:
+            return GLib.SOURCE_CONTINUE
+        self.popup_src = 0
+        self._popup(x, y)
+        return GLib.SOURCE_REMOVE
 
     def _on_call(self, conn, sender, path, iface, method, params, inv):
         if method == "Get":
@@ -502,7 +538,7 @@ class TrayItem:
             inv.return_value(None)
         elif method == "ContextMenu":
             x, y = params.unpack()
-            GLib.idle_add(self._popup, x, y)
+            self._popup_later(x, y)
             inv.return_value(None)
         elif method == "Scroll":
             delta, _orient = params.unpack()

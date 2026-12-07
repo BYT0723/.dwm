@@ -97,7 +97,8 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 
 > 每个指示器一条独立 D-Bus 连接 (snixembed 的 watcher 按 bus name 去重, 一个连接只能承载
 > 一个 item)。图标以 `IconPixmap` 原始像素传输, 不落文件、不碰 hicolor; 右键菜单走
-> snixembed 的 `ContextMenu` 回调 + 进程内 GtkMenu (不导出 dbusmenu)。item 的 `Id` 会被
+> snixembed 的 `ContextMenu` 回调 + 进程内 GtkMenu (不导出 dbusmenu), 且必须等右键松开
+> 再弹 (按下期间 snixembed 持有指针的隐式 grab, 见已知问题)。item 的 `Id` 会被
 > snixembed 用作 XEMBED class (dwm 的 `_DWM_SYSTRAY_CLASS`), 必须是 `dwm-tray-<key>`。
 
 | 函数 | 调用者 / 说明 |
@@ -110,6 +111,9 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `pixmap_variant()` | TrayItem.apply — GdkPixbuf → SNI `IconPixmap` (`a(iiay)`, ARGB32 网络字节序) |
 | `TrayItem.show()` / `hide()` | apply — 显隐 = 建/关该 item 的 D-Bus 连接 (snixembed 不读 SNI `Status`) |
 | `TrayItem._on_call()` | snixembed — `Properties.Get/GetAll` + `Activate/SecondaryActivate/ContextMenu/Scroll` → `dwm-statuscmd.sh <ST_ID> <码>` |
+| `_button_held()` | `_popup_when_released` — 读 Gdk 指针设备当前按键掩码 (判断跨进程隐式 grab 是否已释放) |
+| `TrayItem._popup_later()` / `_popup_when_released()` | `_on_call` (ContextMenu) — 20ms 轮询等右键松开再 `_popup` (2s 上限兜底), 连续右键只保留最后一次轮询 |
+| `TrayItem._popup()` | `_popup_when_released` — 按菜单定义建 GtkMenu, 在 ContextMenu 传来的坐标弹出 |
 | `watcher_watch()` | main — 监听 `org.kde.StatusNotifierWatcher` 出现; snixembed 重启 (切主题) 后重新注册全部存活 item |
 | `main()` | 顶层 — flock 单实例 → Gtk.init → 读调色板 → 1s tick → GLib 主循环 |
 
@@ -908,7 +912,8 @@ calendar-lunar|󰃚|Lunar Calendar|
 - **23px 是实际尺寸**: dwm 广播的 `_NET_SYSTEM_TRAY_ICON_SIZE` 实测 23, 图标直接按 23 渲染 (`DWM_TRAY_ICON_SIZE` 可覆盖)。`GtkStatusIcon` 会把任意比例 pixbuf 缩成正方形, 所以"图标+数字并排"做不到, 角标只能压在图标上。
 - **角标**: 1..99 原数, >99 → `99+` (`99+` 在 23px 下要降一号才放得下); tooltip 始终保留真实计数。
 - **主题色**: 启动读一次 xrdb (`load_colors`), 切主题由 `theme.sh restart_tray` 重启进程重读 (与 snixembed 同类问题)。
-- **测试**: `tests/dwm-tray_test.sh` (id/菜单约定、未读→角标、proxy/mpd/docker/screencast、IconPixmap 字节序、静态守卫)。
+- **右键按住时菜单弹不出来已修复 (跨进程隐式 grab)**: 右键按下时 X 把指针的隐式 grab 交给收到 ButtonPress 的 snixembed, 而 GtkMenu 在 dwm-tray 进程里弹; GTK 抢不到 grab 会立刻把菜单收掉。表现为真实鼠标 (按住 ~100ms 以上) 右键完全没反应, 而 `xdotool click 3` 这种瞬时 press+release 反而能弹, 容易误判成脚本没问题。`ContextMenu` 不能 `idle_add` 直接弹: 现在 `_popup_later` 每 20ms 轮询 `_button_held()` (Gdk 指针按键掩码), 松开后弹, 2s 上限兜底; 点击事件只发给 snixembed, 所以这里收不到 ButtonRelease, 只能轮询。回归测试 `tests/dwm-tray_test.sh` G8-G13 (旧代码 G13 FAIL)。
+- **测试**: `tests/dwm-tray_test.sh` (id/菜单约定、未读→角标、proxy/mpd/docker/screencast、IconPixmap 字节序、右键等松手、静态守卫)。
 
 ### VPS 流量额度（VPSBandwidth）
 
