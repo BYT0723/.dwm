@@ -47,13 +47,22 @@ proxy_status() {
     fi
 }
 
+# bluetooth status
+bluetooth_status() {
+    if bluetoothctl show | grep -q 'Powered: yes'; then
+        echo 1
+    else
+        echo 0
+    fi
+}
+
 # 注意: heredoc 故意不加引号 — touchpad 行的 $WORK_DIR 需在 parse 时展开,
 # 因为 toggle-raw 经 icon() 直接执行 (不像 cmd: 那样 eval, 见 util.sh raw 分支)。
 module_parse <<MODULES
 picom|󰋩|Picom|toggle
 conky|󰏘|Conky|toggle
 network|󰈀|Network|active:NetworkManager
-bluetooth|󰂯|Bluetooth|active-svc
+bluetooth|󰂯|Bluetooth|active-raw:bluetooth_status
 audio-output|󰓃|Audio Output|
 notification||Notification|cmd:dunstctl count history
 calendar-lunar||Lunar Calendar|
