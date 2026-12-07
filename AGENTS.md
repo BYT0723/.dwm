@@ -44,6 +44,7 @@ tools/keyboard.sh ──sources──► utils/notify.sh
 tools/volume.sh ──sources──► utils/notify.sh
 tools/touchpad.sh ──sources──► 无外部脚本
 tools/avtool.sh ──sources──► 无外部脚本 (organize_av.sh + check_rescrape.sh 合并); ──requires─► curl, jq, rsync; organize 子命令演员解析优先 av-wiki WordPress REST (`/wp-json/wp/v2/posts?slug=<番号小写>`, 取 `AV女優名` 的 `<a>` 文本, 只含女优, 多人→_共演), 未命中回退 metatube `/v1/movies/search` 按番号聚合搜索 (只取 number/id 精确命中、演员最多; JavBus 常缺演员而 DUGA 等源有), 再回退直查 `JavBus/<code>`; check/identify 子命令走 Jellyfin API (识别逻辑:按文件名搜索并自动应用番号精确命中,check --fix 与 identify 共用 _identify_one)
+tools/qrcode.sh ──requires──► qrencode, zbarimg, xclip (剪贴板子命令), coreutils (cksum/timeout/iconv); ◄──called by── rofi/scripts/qrcode.sh
 utils/form.sh ──sources──► 无外部脚本; ──requires─► jq, yad (优先) / zenity (fallback); 环境变量 FORM_BACKEND/FORM_CSS/FORM_WIDTH/FORM_FONT (yad 字体)/FORM_TITLE (对话框标题)
 utils/url.sh ──sources──► 无外部脚本
 utils/string.sh ──sources──► 无外部脚本
@@ -72,6 +73,7 @@ rofi/scripts/sing-box.sh    ──sources──► rofi/scripts/lib-module.sh, r
 rofi/scripts/dae.sh        ──sources──► rofi/scripts/lib-module.sh, utils/notify.sh; ──requires─► curl, jq, column (util-linux, 菜单列对齐); ──uses──► dae native API (默认 127.0.0.1:9527, /etc/dae/config.dae 的 api{} 必须 enabled)
 rofi/scripts/scrcpy.sh    ──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, utils/notify.sh
 rofi/scripts/theme.sh──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, tools/theme.sh
+rofi/scripts/qrcode.sh──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, utils/notify.sh; ──requires──► yad, xclip, xdg-mime/xdg-open; ──calls──► tools/qrcode.sh (generate/scan/clip-kind/clip-text/dir)
 rofi/scripts/dunst-menu.sh──sources──► 无外部脚本 (dunst 的 dmenu 实现: stdin action/URL 行 → rofi applets/type-2/style-2 → stdout 原始行, `-format i` 序号回映射); ──invoked by── dunst (dunstrc `dmenu = ~/.dwm/rofi/scripts/dunst-menu.sh`)
 
 # 死代码 (未被任何脚本 source)
@@ -318,6 +320,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `handle_theme()`          | module.sh (Theme 子菜单 → rofi/scripts/theme.sh)            |
 | `handle_yt_dlp_wrapper()` | module.sh (YT-DLP Wrapper → rofi/scripts/yt-dlp-wrapper.sh) |
 | `handle_steam_workshop()` | module.sh (Steam Workshop → rofi/scripts/steam-workshop.sh) |
+| `handle_qrcode()`         | module.sh (QR Code → rofi/scripts/qrcode.sh)                 |
 | `handle_xcolor()`         | module.sh (Color Picker → xcolor + xclip + dunstify)        |
 | `handle_wallpaper()`      | module.sh (Wallpaper → rofi/scripts/wallpaper.sh)           |
 | `handle_touchpad()`       | module.sh (Touch Pad → tools/touchpad.sh toggle)            |
@@ -328,6 +331,45 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | --------- | -------------------------------------- |
 | `status()` | module.sh (注册表 `toggle-raw` 图标状态) |
 | `toggle()` | module.sh (handle_touchpad)            |
+
+### rofi/scripts/qrcode.sh
+
+| 函数 | 调用者 / 说明 |
+| ---- | ------------- |
+| `_generate()` | handle_text / handle_clipboard / handle_multiline — stdin → `tools/qrcode.sh generate` (stderr 透传通知) → `_show_qr` |
+| `handle_text()` | 注册表 `text` — 空 rofi 输入框 (不预填剪贴板), trim 后生成 |
+| `handle_clipboard()` | 注册表 `clipboard` — 零对话框; image → 提示用 Scan; empty → 提示 |
+| `handle_multiline()` | 注册表 `multiline` — `yad --form --field=Text:TXT --separator=$'\x1f'` 多行编辑 |
+| `handle_scan_clipboard()` | 注册表 `scan-clipboard` — tool `scan-clipboard`; rc=2 无图 / 其他无码分别通知 |
+| `handle_scan_file()` | 注册表 `scan-file` — `yad --file` 选图 → tool `scan` |
+| `handle_open_dir()` | 注册表 `open-dir` — tool `dir` → `xdg-open` |
+| `_show_qr()` | 生成后 yad `--picture --filename --size=orig` 查看器: Copy image (`xclip -t image/png -i`) / Copy path (路径写剪贴板); 窗口 X/Esc 关闭 |
+| `_qr_kind()` | `_show_text` — 内容类型: url / email / geo / webcal / phone / sms / wifi / vcard / mecard / otp / bitcoin / calendar / text (前缀大小写无关) |
+| `_kind_label()` | `_show_dialog` — 类型显示名 (URL/Email/Location/Phone/SMS/Wi-Fi/vCard/MECARD/OTP/Bitcoin/Calendar/Text) |
+| `_open_scheme()` | `_show_text` — `xdg-mime query default x-scheme-handler/<scheme>` 有 handler 才 `xdg-open`, 避免无 handler 时弹错误框 |
+| `_protect_sep()` / `_restore_sep()` | `_wifi_value` / `_mecard_info` — WIFI/MECARD 的 `\; \: \, \\` 转义 ↔ 占位符 (先保护再按 `;` 切分) |
+| `_wifi_value()` / `_wifi_info()` | `_show_text` (wifi) — 解析 S/T/P/H → SSID/Security/Password/Hidden 摘要 |
+| `_vcard_info()` | `_show_text` (vcard) — 首个 FN/N/TEL/EMAIL/ORG → 摘要 (跳过折行) |
+| `_mecard_info()` | `_show_text` (mecard) — N/TEL/EMAIL/ORG → 摘要 (N 为 `Family,Given`) |
+| `_otp_query()` / `_otp_info()` | `_show_text` (otp) — 解析 `otpauth://totp\|hotp/Issuer:account?secret=&issuer=`; 摘要中 secret 掩码为 `••••••` |
+| `_copy_text()` | `_show_dialog` 按钮 — 写剪贴板 + 通知 |
+| `_show_dialog()` | `_show_text` — yad `--text-info` 展示摘要; 按钮 1/2 各绑定一个复制值, Close 关闭 |
+| `_show_text()` | 解码结果分派: url/email/geo/webcal/tel/sms/bitcoin 有 handler 直接打开; wifi/vcard/mecard/otp 解析摘要; 其余文本窗口 |
+| `_notify()` / `_trim()` | system-notify 包装 / 首尾空白裁剪 |
+
+### tools/qrcode.sh (CLI)
+
+| 函数 | 调用者 / 说明 |
+| ---- | ------------- |
+| `qrcode_dir()` | 所有写路径 — `mkdir -p "${QRCODE_DIR:-$HOME/Pictures/QR}"` 并 echo |
+| `generate()` | `generate` 子命令 — stdin 文本 → `qrencode -8 -l <ecc> -s <scale> -m <margin> -t PNG`; 文件名 `qr-<时间>-<cksum>.png` (不含原文), 先写临时文件再 mv, 成功 `chmod 0644` |
+| `scan()` | `scan` 子命令 — `zbarimg -q --raw --oneshot`; 结果经 `_recover_utf8` |
+| `scan_clipboard()` | `scan-clipboard` 子命令 — `clip_kind` 门禁 (非 image 返回 2) → TARGETS 选 `image/png|jpeg` → 临时文件 → `scan` |
+| `clip_kind()` | `clip-kind` 子命令 — TARGETS: `image/*` → image, 文本 target → text, 否则 empty |
+| `clip_text()` | `clip-text` 子命令 — 剪贴板文本 (空/无 xclip 非 0) |
+| `_clip_targets()` | clip_kind/clip_text/scan_clipboard — `timeout 2 xclip -o -t TARGETS` |
+| `_recover_utf8()` | scan — zbar 对无 ECI 的 QR byte 模式可能按 ISO-8859-1 解码; UTF-8→ISO-8859-1 还原字节后可被 UTF-8 校验则采用 |
+| `_cleanup()` | `_tmp` 临时文件 EXIT trap |
 
 ### rofi/scripts/lib-module.sh
 
@@ -727,6 +769,7 @@ dwm-launcher.sh (快捷键)
     → rofi/scripts/theme.sh (主题控制子菜单，由 module.sh handle_theme 调用)
     → rofi/scripts/yt-dlp-wrapper.sh (YT-DLP Wrapper，由 module.sh handle_yt_dlp_wrapper 调用)
     → rofi/scripts/steam-workshop.sh (Steam Workshop，由 module.sh handle_steam_workshop 调用)
+    → rofi/scripts/qrcode.sh (QR Code，由 module.sh handle_qrcode 调用)
     → rofi/scripts/wallpaper.sh (壁纸管理，由 module.sh handle_wallpaper 调用)
     → tools/touchpad.sh toggle (触控板开关，由 module.sh handle_touchpad 调用)
     → rofi/scripts/dae.sh | rofi/scripts/sing-box.sh (Proxy 入口，由 module.sh handle_proxy 分派)
@@ -808,6 +851,7 @@ wallpaper.sh → source utils/monitor.sh, utils/notify.sh
 - `~/.local/state/dwm/wallpaper-last.json` — 壁纸主题记忆 (状态, 非配置): `{"<target>":{"light":"/path","dark":"/path"}}`, target = monitor 名/组名/Screen; 主题切换优先恢复记忆 (文件不存在回退 random), 手动 `next/select` 与 daemon 轮换按 `current-theme` 回写
 - `~/.config/dwm/vpsbandwidth.json` — 状态栏 VPS 流量额度配置 (0600, 不入库): `provider`(缺省 `dedione`, 对应 `vpsbandwidth_fetch_<provider>`)、`interval`(刷新秒数, 缺省 1800)、各厂商私有对象 (如 `dedione.{product_id,svs,auth_token}`); `auth_token` 为空时自动读 Firefox `cookies.sqlite` 的 `WHMCSlogin_auth_tk`, 令牌过期只需浏览器重新登录一次
 - `~/.config/dwm/theme.json` — `tools/theme.sh` 的外部化主题配置，`"auto"` 含 `enabled`(默认 false)、`sun_rise_offset`(日出延迟分钟数)、`sun_set_offset`(日落延迟分钟数)、`dawn_minutes`/`dusk_minutes`(亮度过渡分钟数，默认 60，0=关闭渐变)、`transition_anchor`(过渡锚点 `after`(默认，事件后窗口) / `center`(对称窗口) / `before`(事件前窗口))，`"cursor"` 含 `theme`/`size`，`"dpi"` 为 Xft.dpi 值，`light`/`dark` 各自含 `colorscheme`(引用 `~/.config/dwm/colorschemes/` 下的颜色方案文件) 与可选 `brightness.<monitor>`(该模式的端点亮度，键为 xrandr 输出名，缺失/非数字/>100 fallback 50)，`qt` 为 Kvantum 主题名 (light `Orchis-solid` / dark `Orchis-solidDark`)
+- 二维码生成器 — 无配置文件，仅环境变量: `QRCODE_DIR`(默认 `~/Pictures/QR`, 生成/打开目录), `QRCODE_ECC`(`L|M|Q|H`, 默认 `M`), `QRCODE_SCALE`(模块像素, 默认 8), `QRCODE_MARGIN`(静区模块数, 默认 4); 输出 `qr-<YYYYmmdd-HHMMSS>-<cksum>.png` (0644, 文件名不含原文)
 - `~/.xsettingsd` — `set_gtk_theme()` 维护 `Net/ThemeName`(当前 GTK 主题) + `Gtk/CursorThemeName/Size`(源 `theme.json:cursor`, 与 `Xcursor` 对齐, 缺失时 Firefox 回退到 `settings.ini/gsettings` 的 36), 保留其他 XSETTINGS 键, `pkill -HUP xsettingsd` 触发重载广播
 
 ## Rofi 模块注册表规范
@@ -949,6 +993,14 @@ calendar-lunar|󰃚|Lunar Calendar|
 - **`sw_fetch_page` 同行 `local` 赋值恒空已修复**: `local in="$1" url="$in"` 中 bash 同行多赋值不按序可见, `url` 恒为空 → `curl ''` 恒返回空, 页面 AppID 解析全灭 (全靠 `sw_api_info` 兜底才没全崩; mock curl 忽略参数故单测从未抓住)。现改单行 `local url="$1"`; mock 记 curl 参数 + 断言 URL 透传/纯数字拼 URL (旧代码 FAIL)。另注意成熟内容条目 (如 3649839464) 匿名页面是内容门 (无 `data-appid`, 亦非登录门), 页面链天然失败, 走 API 兜底
 - **同 appid 反复 `failed (Failure)` 真因是 acf 幽灵记录 (与账号无关)**: `sw_download` 把 content 搬到扁平目录后 `appworkshop_<appid>.acf` 残留 Installed/manifest 记录, 下次同 appid 下载 steamcmd 按 acf 校验已不存在的 content 文件 (content_log 实证 `CFileReader ... errno: 2 ... Missing game files` → 整单 Failure)。证据: 中毒根下 0723wang/anonymous 同错、干净根 3 次成功、同盘新根成功 (排除文件系统)。修复: 成功搬离后删该 acf (下次全量重下; 失败保留以便续传; `sw_check_updates` 不读 acf 无影响; appid 入口已校验纯数字+路径钉死隔离根)。回归: 预置 stale acf → 成功后消失/失败保留 (旧代码 FAIL)
 - **aurelia fallback 噪声曾误删刚下载的扁平目录**: `sw_run_updates` 用 `out=$(sw_download ... 2>&1)` 合并 stderr 再与源路径比对 (`[[ $out != $path ]] && rm -rf`), aurelia 失败打到 stderr 的日志会污染 `out` 使比对恒不等 → 删掉刚落盘的扁平目录。修复: `sw_download` 内 aurelia 失败输出暂存 `aur_err`, 仅 steamcmd 也失败时才一并打出, 成功路径 stderr 保持干净。**不变量**: `sw_download` 成功时 stdout 必须恰为扁平路径、stderr 必须为空。回归测试 `tests/steam-workshop_test.sh` "run: deep source pruned after move" (旧代码 FAIL)
+
+### 二维码（qrcode）
+
+- **zbarimg 会把部分 UTF-8 中文按 ISO-8859-1 解成乱码**: QR byte 模式没有 ECI 声明, zbar 用启发式猜字符集, 实测 `你好` → `ä½ å¥½`, 而 `测试` 正常。`scan` 统一后置 `_recover_utf8`: 先 `iconv -f UTF-8 -t ISO-8859-1` 还原原始字节, 再校验这些字节是否为合法 UTF-8, 是才采用; 纯 ASCII / 已正确 UTF-8 / 真正 Latin-1 文本不受影响 (后者还原后通常 UTF-8 校验失败)。回归 `tests/qrcode_test.sh` A3b/C3。
+- **剪贴板必须先看 TARGETS 区分文本/图片**: 直接 `xclip -o` 在图片剪贴板会吐出 PNG 二进制, 当文本编码会生成垃圾二维码。`clip-kind` 优先 `image/*` 返回 image, `handle_clipboard` 据此提示改用 Scan; 全部 `xclip` 调用包 `timeout 2` 防阻塞。回归 C1/C4/C6/C8。
+- **空输入/超长由 qrencode 拒绝**: 空 stdin 与超出容量 (如 M 级 4000B) 均返回 1 且不产出文件; 工具先自检空输入, 超长透传 qrencode stderr 给通知, 临时文件由 EXIT trap 清理。回归 A7/A8。
+- **扫码结果按内容类型分派**: `_qr_kind` 识别 URL / email / geo / webcal / tel / sms / Wi-Fi / vCard / MECARD / OTP / Bitcoin / Calendar / 纯文本。URL 类先查 `xdg-mime query default x-scheme-handler/<scheme>`，有桌面 handler 才 `xdg-open`（无 handler 回落文本窗口，避免 xdg-open 弹错误框）；Wi-Fi/vCard/MECARD/OTP 只解析成摘要展示，不自动连接/导入，OTP secret 掩码显示、仅 `Copy secret` 写剪贴板。回归 `tests/rofi-qrcode_test.sh` S11/S12。
+- **文件名不含原文**: `qr-<时间>-<cksum>.png`, 避免密码/令牌出现在目录列表; 权限 0644 (便于直接发送), 原文只存在于 QR 图像与内存/剪贴板。
 
 ### 录屏 / 投屏（screencast.sh, scrcpy.sh）
 

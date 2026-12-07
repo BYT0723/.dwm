@@ -5,6 +5,7 @@
 #   C. proxy_status: 任一守护进程在跑 → 1, 都没有 → 0
 #   D. handle_proxy: dae 在跑走 dae.sh, 否则走 sing-box.sh
 #   E. toggleApplication: 进程在跑 → killall, 没跑 → 启动 (pgrep -q 非法选项回归)
+#   F. QR Code 入口: 注册表/handler 分派
 #
 # 运行: bash tests/module_test.sh
 
@@ -135,6 +136,28 @@ if grep -q 'pgrep[[:space:]]\+-q' "$SCRIPT"; then
 else
     ok "E3 不再使用 pgrep -q (procps 无此选项)"
 fi
+
+# ---------------- F: QR Code 入口 ----------------
+
+out=$(run_scenario "" 'printf %s "${MODULE_LABEL[qrcode]:-}"')
+check "F1 标签为 QR Code" '[[ "$out" == "QR Code" ]]'
+
+out=$(run_scenario "" 'printf %s "${MODULE_ICON[qrcode]:-}"')
+check "F2 图标为 󰐲" '[[ "$out" == 󰐲 ]]'
+
+out=$(run_scenario "" 'printf %s "${MODULE_STATUS[qrcode]:-}"')
+check "F3 无开关状态" '[[ -z "$out" ]]'
+
+out=$(run_scenario "" 'declare -F handle_qrcode')
+check "F4 handle_qrcode 存在" '[[ -n "$out" ]]'
+
+f_dispatch='_src=$(declare -f handle_qrcode)
+_src=${_src//\/bin\/bash/mock_run}
+eval "$_src"
+mock_run() { printf "RUN:%s\n" "$1"; }
+handle_qrcode'
+out=$(run_scenario "" "$f_dispatch")
+check "F5 分派到 rofi/scripts/qrcode.sh" '[[ "$out" == */rofi/scripts/qrcode.sh ]]'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))
