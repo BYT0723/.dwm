@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly home malware and risk scan (catch up after downtime)
+
+[Timer]
+OnCalendar=Sun 09:00
+Persistent=true
+RandomizedDelaySec=30m
+AccuracySec=5m
+Unit=dwm-security-scan.service
+
+[Install]
+WantedBy=timers.target

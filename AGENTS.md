@@ -45,6 +45,7 @@ tools/volume.sh ──sources──► utils/notify.sh
 tools/touchpad.sh ──sources──► 无外部脚本
 tools/avtool.sh ──sources──► 无外部脚本 (organize_av.sh + check_rescrape.sh 合并); ──requires─► curl, jq, rsync; organize 子命令演员解析优先 av-wiki WordPress REST (`/wp-json/wp/v2/posts?slug=<番号小写>`, 取 `AV女優名` 的 `<a>` 文本, 只含女优, 多人→_共演), 未命中回退 metatube `/v1/movies/search` 按番号聚合搜索 (只取 number/id 精确命中、演员最多; JavBus 常缺演员而 DUGA 等源有), 再回退直查 `JavBus/<code>`; check/identify 子命令走 Jellyfin API (识别逻辑:按文件名搜索并自动应用番号精确命中,check --fix 与 identify 共用 _identify_one)
 tools/qrcode.sh ──requires──► qrencode, zbarimg, xclip (剪贴板子命令), coreutils (cksum/timeout/iconv); ◄──called by── rofi/scripts/qrcode.sh
+tools/security-scan.sh ──sources──► utils/notify.sh; ──requires──► clamscan, find, stat, getcap, flock, nice/ionice, systemctl (user timer); ──state──► `${XDG_STATE_HOME:-~/.local/state}/dwm/security-scan/` (`state` + `latest.log` + `reports/scan-*.log`); ──units──► systemd/user/dwm-security-scan.{service,timer} (`install` 软链到 `~/.config/systemd/user`, 周日 09:00 + Persistent=true; 缺库时经 polkit 启用 clamav-freshclam.service)
 utils/form.sh ──sources──► 无外部脚本; ──requires─► jq, yad (优先) / zenity (fallback); 环境变量 FORM_BACKEND/FORM_CSS/FORM_WIDTH/FORM_FONT (yad 字体)/FORM_TITLE (对话框标题)
 utils/url.sh ──sources──► 无外部脚本
 utils/string.sh ──sources──► 无外部脚本
@@ -159,7 +160,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 分类原则: "下载中 / 已复制 / 已切换 / 无数据 / 校验失败提示" 用 low 或 `info-notify`; "下载完成 / 已保存 / 失败 / 工具缺失 / 阈值告警" 用 `system-notify`。新增通知按此选函数, 否则会污染 `dunstctl count history` (托盘角标) 与历史菜单 (`rofi/scripts/notification.sh`)。回归测试 `tests/notify_test.sh`。
 
 被以下脚本调用:
-`brightness.sh` `calendar.sh` `keyboard.sh` `lock.sh` `volume.sh` `dwm-status-tools.sh` `dwm-statuscmd.sh` `sing-box.sh` `dae.sh` `wallpaper.sh` `tools/theme.sh` `yt-dlp-wrapper.sh` `scrcpy.sh` (tool-notify) `quicklinks-mode.sh` (tool-notify) `qrcode.sh` (system/info-notify)
+`brightness.sh` `calendar.sh` `keyboard.sh` `lock.sh` `volume.sh` `dwm-status-tools.sh` `dwm-statuscmd.sh` `sing-box.sh` `dae.sh` `wallpaper.sh` `tools/theme.sh` `yt-dlp-wrapper.sh` `scrcpy.sh` (tool-notify) `quicklinks-mode.sh` (tool-notify) `qrcode.sh` (system/info-notify) `tools/security-scan.sh`
 
 ### utils/monitor.sh
 
@@ -396,6 +397,29 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `module_input()`      | yt-dlp-wrapper.sh (URL 输入框), wallpaper.sh (handle_group 组名输入), scrcpy.sh (handle_wireless_connect/pair 地址+码输入, handle_lan_scan 配对码输入经 _pair_with_addr)                                                                                                                                                                 |
 | `module_multi_rofi()` | wallpaper.sh (handle_group 组成员多选)                                                                                                                                                                                                                                                               |
 | `module_confirm()`   | quicklinks-mode.sh (_delete_link Alt+3 删除确认) |
+
+### tools/security-scan.sh (CLI + `systemd/user` timer)
+
+| 函数 | 调用者 / 说明 |
+| ---- | ------------- |
+| `_run()` | CLI `run` / `dwm-security-scan.service` — `_state_init` → flock 单实例 (`$STATE_DIR/lock`, 占用则静默退 0) → clamscan/病毒库门禁 → `clamscan -r --infected --cross-fs=no` (排除缓存/游戏/依赖/沙箱/大镜像, `nice 19` + `ionice idle`) → `_audit_all` → 报告/状态/轮转/通知; 缺库或缺 clamscan 只通知并写 `status=error`, 不写假 clean |
+| `_db_ok()` / `_db_summary()` | `_run` / `_install` — `$DB_DIR/*.cvd|*.cld` 存在性; 报告里取最新库文件名与 mtime 日期 |
+| `_find_pruned()` | `_audit_world_writable` / `_audit_suid` — 与 ClamAV 排除清单一致的 `find -prune` (`-xdev`), 避免审计扫进缓存/依赖刷屏 |
+| `_audit_ssh()` | `_audit_all` — `~/.ssh` 必须 700; `id_*`(非 `.pub`) 或含 `BEGIN .*PRIVATE KEY` 的文件必须 600, 违规追加 `$RISK_FINDINGS` |
+| `_audit_world_writable()` | `_audit_all` — `$HOME` 自身与 `-perm -0002` 的文件/目录 |
+| `_audit_suid()` | `_audit_all` — `-type f -perm /6000` |
+| `_audit_caps()` | `_audit_all` — `getcap -r "$SCAN_ROOT"` 有输出即风险 |
+| `_audit_all()` | `_run` — 重置 `$RISK_FINDINGS`, 顺序跑四类审计并写 `AUDIT_SSH/WORLD/SUID/CAP` 计数 |
+| `_write_state()` | `_run` — 原子写 `last_run/status/infected/findings/report` (tmp + mv) |
+| `_rotate_reports()` | `_run` — `ls -1t` 保留最近 `KEEP`(默认 8) 份 `scan-*.log` |
+| `_notify_result()` | `_run` — findings→`system-notify critical`, clean→`system-notify normal` (进 history), error→critical |
+| `_status()` | CLI `status` — 打印 state + `latest.log`, 无扫描记录返回 1 |
+| `_install()` | CLI `install` — 校验 repo 位于 `~/.dwm` → 软链 service/timer 到 `$XDG_CONFIG_HOME/systemd/user` → `daemon-reload` + `enable --now` timer → 缺库时 `systemctl enable --now clamav-freshclam.service` (polkit agent 认证, 脚本不 sudo) |
+| `_uninstall()` | CLI `uninstall` — `disable --now` timer、删软链、`daemon-reload`; 保留报告/状态 |
+| `_state_init()` | `_run` — 建 `$STATE_DIR/reports` |
+
+> 测试缝: `BASH_SOURCE[0] != $0` 时只加载函数; `tests/security-scan_test.sh` mock `clamscan/notify-send/getcap/systemctl` 并覆盖 `HOME/STATE_DIR/DB_DIR`。
+> timer 语义: `OnCalendar=Sun 09:00` + `Persistent=true` + `RandomizedDelaySec=30m`; 关机/休眠错过的周次在下次启动/唤醒后补跑一次 (不是每次开机都跑)。
 
 ### rofi/scripts/dunst-menu.sh
 
@@ -769,6 +793,29 @@ dwm-statuscmd.sh (状态栏点击)
        右键: _proxy_right_click (dae 运行时指标 / sing-box Clash UI)
 ```
 
+### 定时安全扫描链路
+
+```
+systemd user timer (dwm-security-scan.timer, Sun 09:00, Persistent=true)
+  → dwm-security-scan.service (oneshot, Nice=19, IOSchedulingClass=idle)
+    → tools/security-scan.sh run
+      → flock $STATE_DIR/lock               # 手动/timer 防重入
+      → _db_ok || 通知 "Home scan skipped" + status=error (给出 freshclam 命令)
+      → clamscan -r --infected --cross-fs=no (排除缓存/Steam/依赖/大镜像)
+      → _audit_all: SSH 权限 / world-writable / SUID-SGID / file capabilities
+      → 报告 $STATE_DIR/reports/scan-<ts>.log + latest.log 软链 + state
+      → _rotate_reports (保留 8 份)
+      → system-notify: findings/error=critical, clean=normal (均进 history)
+
+安装/卸载:
+  tools/security-scan.sh install
+    → 校验 repo == ~/.dwm → 软链 systemd/user/dwm-security-scan.{service,timer}
+    → systemctl --user daemon-reload + enable --now dwm-security-scan.timer
+    → 缺病毒库: systemctl enable --now clamav-freshclam.service (polkit 弹认证)
+  tools/security-scan.sh uninstall
+    → systemctl --user disable --now dwm-security-scan.timer → 删软链 → daemon-reload
+```
+
 ### rofi 启动器链路
 
 ```
@@ -865,6 +912,7 @@ wallpaper.sh → source utils/monitor.sh, utils/notify.sh
 - `~/.config/dwm/vpsbandwidth.json` — 状态栏 VPS 流量额度配置 (0600, 不入库): `provider`(缺省 `dedione`, 对应 `vpsbandwidth_fetch_<provider>`)、`interval`(刷新秒数, 缺省 1800)、各厂商私有对象 (如 `dedione.{product_id,svs,auth_token}`); `auth_token` 为空时自动读 Firefox `cookies.sqlite` 的 `WHMCSlogin_auth_tk`, 令牌过期只需浏览器重新登录一次
 - `~/.config/dwm/theme.json` — `tools/theme.sh` 的外部化主题配置，`"auto"` 含 `enabled`(默认 false)、`sun_rise_offset`(日出延迟分钟数)、`sun_set_offset`(日落延迟分钟数)、`dawn_minutes`/`dusk_minutes`(亮度过渡分钟数，默认 60，0=关闭渐变)、`transition_anchor`(过渡锚点 `after`(默认，事件后窗口) / `center`(对称窗口) / `before`(事件前窗口))，`"cursor"` 含 `theme`/`size`，`"dpi"` 为 Xft.dpi 值，`light`/`dark` 各自含 `colorscheme`(引用 `~/.config/dwm/colorschemes/` 下的颜色方案文件) 与可选 `brightness.<monitor>`(该模式的端点亮度，键为 xrandr 输出名，缺失/非数字/>100 fallback 50)，`qt` 为 Kvantum 主题名 (light `Orchis-solid` / dark `Orchis-solidDark`)
 - 二维码生成器 — 无配置文件，仅环境变量: `QRCODE_DIR`(默认 `~/Pictures/QR`, 生成/打开目录), `QRCODE_ECC`(`L|M|Q|H`, 默认 `M`), `QRCODE_SCALE`(模块像素, 默认 8), `QRCODE_MARGIN`(静区模块数, 默认 4); 输出 `qr-<YYYYmmdd-HHMMSS>-<cksum>.png` (0644, 文件名不含原文)
+- `~/.local/state/dwm/security-scan/` — 安全扫描状态 (非配置): `state`(`last_run/status/infected/findings/report`)、`latest.log` → 最新报告、`reports/scan-<ts>.log` (保留 8 份)、`lock`; 环境变量覆盖 `SECURITY_SCAN_ROOT`(默认 `$HOME`)、`SECURITY_SCAN_DB_DIR`(默认 `/var/lib/clamav`)、`SECURITY_SCAN_KEEP`(默认 8)、`SECURITY_SCAN_CLAMSCAN`/`_GETCAP`/`_SYSTEMCTL`/`_FIND`; 单元 `systemd/user/dwm-security-scan.{service,timer}` (周日 09:00, `Persistent=true`, `RandomizedDelaySec=30m`, `Nice=19`)
 - `~/.xsettingsd` — `set_gtk_theme()` 维护 `Net/ThemeName`(当前 GTK 主题) + `Net/IconThemeName` + `Gtk/CursorThemeName/Size`(源 `theme.json:cursor`, 与 `Xcursor` 对齐, 缺失时 Firefox 回退到 `settings.ini/gsettings` 的 36), 保留其他 XSETTINGS 键, `pkill -HUP xsettingsd` 触发重载广播。**这是唯一起作用的 xsettingsd 配置**: xsettingsd 查找顺序为 `~/.xsettingsd` → `~/.config/xsettingsd/xsettingsd.conf`, 后者若存在只在前者不可读时静默生效 (历史遗留的 `dump_xsettings` 快照已移走备份)
 - `~/.gtkrc-2.0` — GTK2 持久主题/图标/光标配置, `set_gtk_theme()` 维护; 写入为无空格 `key=value` 形式, 读取侧兼容 lxappearance 的 `key = value`
 
@@ -1033,6 +1081,16 @@ calendar-lunar|󰃚|Lunar Calendar|
 - av-wiki 是第三方站点兜底, 命中失败/限流时自动回退 metatube, 不影响原流程; 番号 slug 直接小写 (`nhdtb-95001`), 站点无该条目时 REST 返回 `[]`。
 - **同盘移动也走 rsync 完整拷贝已优化**: `organize` 原无条件 `rsync -a --remove-source-files`, 源/目标同文件系统时仍完整读+写 (本机 `/mnt/private` 是 NTFS-3G/fuseblk, 更慢; 实测 64MB 文件 `mv` 3ms vs `rsync` 463ms)。现用 `stat -c %d` 比对源文件与目标目录设备号, 相同且非 `--copy` 时直接 `mv` (rename(2), 不搬运数据), 跨设备/`--copy` 仍回退 rsync; 目标已存在跳过、`organize_av.log` 记录与返回码语义不变。回归测试 `tests/avtool-organize_test.sh` I/J/K (旧代码 I 组 FAIL)
 
+
+### 安全扫描（security-scan）
+
+- **直接 `clamscan` 而不是 `clamdscan`**: 本机 clamd 未运行; 每周一次 oneshot 用独立进程更简单, 不引入常驻 daemon/socket。`--infected` 只保留命中与统计, 避免报告膨胀。
+- **首次安装病毒库为空**: `/var/lib/clamav` 为空时 `run` 会 `system-notify critical` 并写 `status=error`, 不写假 clean; `install` 检测到缺库会 `systemctl enable --now clamav-freshclam.service` (不包 sudo, polkit agent 弹认证)。下载完成前 timer 到点仍会跳过一轮。
+- **`Persistent=true` 的补跑语义**: 关机/休眠错过周日 09:00 时, systemd 在下次启动/唤醒后补跑**一次**, 不是每次开机都跑; `RandomizedDelaySec=30m` 把补跑推离开机 IO 高峰。
+- **ClamAV 排除与 `find` prune 是两份清单**: `EXCLUDE_DIRS` 给 `clamscan --exclude-dir`, `_find_pruned` 给风险审计; 新增排除目录必须两处同步, 否则审计会扫进缓存/依赖导致报告刷屏。回归测试 `tests/security-scan_test.sh` A/C。
+- **通知按用户要求全部进 history**: 干净结果也用 `system-notify normal` (不是 `info-notify`), 方便后台任务事后在 dunst 历史里确认跑过。
+- **安装路径假设 `~/.dwm`**: unit 的 `ExecStart=%h/.dwm/tools/security-scan.sh run`; `install` 用 `readlink -f "$DWM_DIR"` 对比 `~/.dwm`, 从 worktree 直接安装会被拒绝。
+- **不自动处置**: 只报告/通知, 不删除、不隔离、不改权限; 单实例靠 `flock`, 手动 `run` 与 timer 重叠时后者静默退出。
 
 ## 编码准则
 

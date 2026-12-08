@@ -1,0 +1,9 @@
+[Unit]
+Description=Home directory malware and risk scan
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.dwm/tools/security-scan.sh run
+Nice=19
+IOSchedulingClass=idle
