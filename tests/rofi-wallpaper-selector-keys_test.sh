@@ -61,6 +61,7 @@ source "$DWM/rofi/scripts/util.sh"
 source "$DWM/rofi/scripts/lib-module.sh"
 source "$DWM/tools/wallpaper-lib.sh"
 system-notify() { printf '%s|%s|%s\n' "$1" "$2" "$3" >>"$TEST_DIR/notify.log"; }
+info-notify() { printf '%s|%s|%s\n' "$1" "$2" "$3" >>"$TEST_DIR/notify.log"; }
 module_confirm() { [[ "${MODULE_CONFIRM_RET:-Yes}" == "Yes" ]]; }
 
 awk '/^select_marker_wallpaper\(\) \{/{f=1} f{print} f && /^\}$/{exit}' \

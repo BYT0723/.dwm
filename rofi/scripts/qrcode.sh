@@ -65,17 +65,17 @@ handle_clipboard() {
     kind=$("$QR_TOOL" clip-kind 2>/dev/null) || kind=empty
     case "$kind" in
     image)
-        _notify normal "Clipboard contains an image. Use Scan clipboard image."
+        info-notify normal "Clipboard contains an image. Use Scan clipboard image."
         return 0
         ;;
     empty)
-        _notify normal "Clipboard has no text."
+        info-notify normal "Clipboard has no text."
         return 0
         ;;
     esac
     text=$("$QR_TOOL" clip-text 2>/dev/null) || text=""
     [[ -n "${text//[[:space:]]/}" ]] || {
-        _notify normal "Clipboard has no text."
+        info-notify normal "Clipboard has no text."
         return 0
     }
     _generate "$text"
@@ -102,8 +102,8 @@ handle_scan_clipboard() {
     rc=$?
     case "$rc" in
     0) _show_text "$text" ;;
-    2) _notify normal "Clipboard contains no image." ;;
-    *) _notify normal "No QR code found in clipboard image." ;;
+    2) info-notify normal "Clipboard contains no image." ;;
+    *) info-notify normal "No QR code found in clipboard image." ;;
     esac
 }
 
@@ -120,7 +120,7 @@ handle_scan_file() {
     text=$("$QR_TOOL" scan "$img" 2>/dev/null)
     rc=$?
     if ((rc != 0)); then
-        _notify normal "No QR code found in selected image."
+        info-notify normal "No QR code found in selected image."
         return 0
     fi
     _show_text "$text"
@@ -142,7 +142,7 @@ _show_qr() {
 
     if ! command -v "$YAD" >/dev/null 2>&1; then
         ("$XOPEN" "$png" >/dev/null 2>&1 &)
-        _notify low "Saved: $png"
+        _notify normal "Saved: $png"
         return 0
     fi
 

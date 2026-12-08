@@ -105,7 +105,7 @@ _mail_aerc() {
 
 _rss_notify() {
     command -v newsboat >/dev/null 2>&1 && {
-        notify-send -i rss "$(newsboat -x print-unread)"
+        notify-send -c history-ignore -i rss "$(newsboat -x print-unread)"
         return
     }
     system-notify normal "Tool Not Found" "please install newsboat"
@@ -227,7 +227,7 @@ _docker_monitor() {
 
 _vpsbandwidth_notify() {
     if [[ ! -f $vpsbandwidth_cache ]]; then
-        system-notify normal "VPS Bandwidth" "no data yet (status daemon starting?)"
+        info-notify normal "VPS Bandwidth" "no data yet (status daemon starting?)"
         return
     fi
 

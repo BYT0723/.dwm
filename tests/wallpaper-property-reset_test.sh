@@ -75,6 +75,7 @@ module_sub_rofi() {
 module_confirm() { echo "confirm $*" >>"$XW_MOCK_LOG"; return "${MOCK_CONFIRM_RC:-0}"; }
 module_input() { echo "input $*" >>"$XW_MOCK_LOG"; printf '%s' "$MOCK_INPUT"; }
 system-notify() { echo "notify $*" >>"$XW_MOCK_LOG"; }
+info-notify() { echo "notify $*" >>"$XW_MOCK_LOG"; }
 
 fail=0
 check() {

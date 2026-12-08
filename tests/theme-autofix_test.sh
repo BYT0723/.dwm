@@ -96,6 +96,7 @@ source "$SCRIPT"
 _do_theme_change() { echo "theme_change $1" >>"$MOCK_LOG"; echo "$1" >"$HOME/.local/state/dwm/current-theme"; }
 tool-notify() { echo "notify $*" >>"$MOCK_LOG"; }
 system-notify() { echo "notify $*" >>"$MOCK_LOG"; }
+info-notify() { echo "notify $*" >>"$MOCK_LOG"; }
 
 fail=0
 check() {

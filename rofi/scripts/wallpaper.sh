@@ -291,7 +291,7 @@ select_marker_wallpaper() {
         12)
             if module_confirm "Delete wallpaper?"$'\n'"$picked"; then
                 if rm -rf "$picked" 2>/dev/null; then
-                    system-notify normal "Wallpaper" "Deleted"$'\n'"$picked"
+                    info-notify normal "Wallpaper" "Deleted"$'\n'"$picked"
                 else
                     system-notify critical "Wallpaper" "Delete failed"$'\n'"$picked"
                 fi
@@ -376,7 +376,7 @@ prop_reset() { # 确认后 xwallpaper --clear-properties, 清用户覆盖回 pro
     }
     module_confirm "Reset all properties to defaults?"$'\n'"$MONITOR" || return 1
     if xwallpaper --clear-properties -m "$MONITOR" 2>/dev/null; then
-        system-notify normal "Wallpaper" "Properties reset"$'\n'"$MONITOR"
+        info-notify normal "Wallpaper" "Properties reset"$'\n'"$MONITOR"
     else
         system-notify critical "Wallpaper" "Reset failed"$'\n'"$MONITOR"
         return 1

@@ -154,12 +154,12 @@ _handle_offset() {
     [ -z "$val" ] && return
     if [ "$unsigned" = "unsigned" ]; then
         [[ "$val" =~ ^[0-9]+$ ]] || {
-            system-notify normal "Invalid" "must be a non-negative integer (0 = off)"
+            info-notify normal "Invalid" "must be a non-negative integer (0 = off)"
             return
         }
     else
         [[ "$val" =~ ^-?[0-9]+$ ]] || {
-            system-notify normal "Invalid" "must be an integer"
+            info-notify normal "Invalid" "must be an integer"
             return
         }
     fi

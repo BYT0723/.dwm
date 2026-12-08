@@ -160,7 +160,7 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 
 | 脚本 | 提供的函数 |
 | ---- | ---------- |
-| `notify.sh` | `system-notify()` — 统一通知接口 |
+| `notify.sh` | `system-notify()` / `info-notify()` / `tool-notify()` — 统一通知接口 (按需进 dunst history) |
 | `monitor.sh` | `get_monitor_info()` / `get_current_monitor()` / `is_portrait()` |
 | `weather.sh` | `ipinfo-openMeteo()` / `weather-forecast()` — 天气 API (WMO 映射/预报/告警) |
 | `form.sh` | `form_show()` — yad/zenity 通用表单 (quicklinks 录入) |
@@ -235,6 +235,7 @@ bash tests/autostart_test.sh
 bash tests/screen-lock_test.sh                  # 锁屏链路: 单一权威 / 抑制即 reset / DPMS 只在锁屏期
 bash tests/lock-mute_test.sh                    # 锁屏静音: 快照时机 / 全 sink 静音 / 只还原本次改过的（含 SIGTERM 兜底）
 bash tests/status-interval-daemon_test.sh       # interval daemon: 热重启同 interval 内不重复请求（VPS/天气限流）
+bash tests/notify_test.sh                       # 通知分类: low/info 不进 dunst history, 结果/错误保留
 ```
 
 上面是常用用例，完整列表 `ls tests/*_test.sh`。

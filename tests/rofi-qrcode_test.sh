@@ -101,6 +101,7 @@ run() {
         QR_TOOL="$MOCK_TOOL"
         YAD="$MOCK_YAD"
         system-notify() { printf "NOTIFY:%s|%s|%s\n" "$1" "$2" "$3"; }
+        info-notify() { printf "NOTIFY:%s|%s|%s\n" "$1" "$2" "$3"; }
         _show_qr() { printf "SHOW_QR:%s|%s\n" "$1" "$2"; }
         _show_text() { printf "SHOW_TEXT:%s\n" "$1"; }
         eval "$1"
@@ -114,6 +115,7 @@ run_raw() {
         QR_TOOL="$MOCK_TOOL"
         YAD="$MOCK_YAD"
         system-notify() { printf "NOTIFY:%s|%s|%s\n" "$1" "$2" "$3"; }
+        info-notify() { printf "NOTIFY:%s|%s|%s\n" "$1" "$2" "$3"; }
         xclip() { printf "%s" "$*" >>"$MOCK_XCLIP_LOG"; printf "|stdin=" >>"$MOCK_XCLIP_LOG"; cat >>"$MOCK_XCLIP_STDIN"; printf "\n" >>"$MOCK_XCLIP_LOG"; }
         eval "$1"
     ' "$SCRIPT" "$1"

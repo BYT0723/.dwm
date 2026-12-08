@@ -110,7 +110,7 @@ stop_cast() {
         PID=$(cat "$PID_FILE")
         kill "$PID"
         rm -f "$PID_FILE"
-        notify-send -c history-ignore -i $APP_ICON "$APP_NAME" "Recording stopped, Saved to $(cat "$PATH_FILE")"
+        notify-send -i $APP_ICON "$APP_NAME" "Recording stopped, Saved to $(cat "$PATH_FILE")"
         rm -f "$PATH_FILE"
     fi
 }

@@ -32,6 +32,7 @@ export PATH="$T_BIN:$PATH"
 
 source "$SCRIPT"
 system-notify() { :; } # 去 dunst 依赖
+info-notify() { :; }
 tool-notify() { :; }
 
 write_conf() { printf '%s' "$1" >"$HOME/.config/dwm/theme.json"; }

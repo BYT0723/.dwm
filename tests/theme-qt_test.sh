@@ -28,6 +28,7 @@ export PATH="$T_BIN:$PATH"
 
 source "$SCRIPT"
 system-notify() { :; } # 去 dunst 依赖 (只断言文件落盘, 不断言通知)
+info-notify() { :; }
 
 # ---------- _ensure_ini_key（单元） ----------
 INI="$T_HOME/t.ini"

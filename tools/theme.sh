@@ -197,7 +197,7 @@ set_qt_theme() {
     #    .xprofile 仅登录时读取, 有变更就提示 relogin)
     if ! grep -q '^export QT_QPA_PLATFORMTHEME=qt6ct' "$HOME/.xprofile" 2>/dev/null; then
         _ensure_config_line "$HOME/.xprofile" '^export QT_QPA_PLATFORMTHEME=.*' 'export QT_QPA_PLATFORMTHEME=qt6ct'
-        system-notify low "Qt Theme" "QT_QPA_PLATFORMTHEME=qt6ct written to ~/.xprofile, relogin needed"
+        system-notify normal "Qt Theme" "QT_QPA_PLATFORMTHEME=qt6ct written to ~/.xprofile, relogin needed"
     fi
 
     # 2. qt6ct / qt5ct: style 固定 kvantum + icon 跟随 theme.json (缺文件/缺节自动补)
@@ -707,10 +707,10 @@ check)
         fi
     done
     if [ ${#missing[@]} -gt 0 ]; then
-        system-notify normal "Installing Themes" "Installing: ${missing[*]}"
+        info-notify normal "Installing Themes" "Installing: ${missing[*]}"
         paru -S --noconfirm --needed "${missing[@]}"
     else
-        system-notify normal "Themes Check" "All theme packages are already installed"
+        info-notify normal "Themes Check" "All theme packages are already installed"
     fi
     ;;
 apply)

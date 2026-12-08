@@ -109,7 +109,7 @@ handle_update() {
     local sel scope="" user
     if [[ ! -d "$root/steamapps/workshop/content" ]] \
         && ! find "$root" -mindepth 1 -maxdepth 1 -type d ! -name 'steamapps' -print -quit 2>/dev/null | grep -q .; then
-        system-notify normal "Steam Workshop" "No downloads yet"$'\n'"$root"
+        info-notify normal "Steam Workshop" "No downloads yet"$'\n'"$root"
         return
     fi
     local raw disp
@@ -134,12 +134,12 @@ handle_update() {
         local output first rest updates currents skips ok fail fids ok_labels fail_labels msg
         if [[ -z "$scope" ]]; then
             output=$(sw_sync_updates "$root" "$user") || {
-                system-notify normal "Steam Workshop" "No downloads yet"$'\n'"$root"
+                info-notify normal "Steam Workshop" "No downloads yet"$'\n'"$root"
                 return
             }
         else
             output=$(sw_sync_updates "$root" "$user" "$scope") || {
-                system-notify normal "Steam Workshop" "No downloads yet"$'\n'"$scope"
+                info-notify normal "Steam Workshop" "No downloads yet"$'\n'"$scope"
                 return
             }
         fi
@@ -147,7 +147,7 @@ handle_update() {
         rest=$(tail -n +2 <<<"$output")
         read -r updates currents skips ok fail fids <<<"$first"
         if [[ "$updates" -eq 0 ]]; then
-            system-notify normal "Steam Workshop" "All up to date${skips:+ ($skips skipped)}"
+            info-notify normal "Steam Workshop" "All up to date${skips:+ ($skips skipped)}"
             return
         fi
         system-notify low "Steam Workshop" "Updating $updates item(s)..."

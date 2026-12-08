@@ -148,10 +148,18 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `vpsbandwidth_page_dedione()` | vpsbandwidth_open_page (xdg-open 产品详情页) |
 | `vpsbandwidth_open_page()` | dwm-statuscmd.sh `[$ST_VPSBANDWIDTH,$left]` (按当前 provider 找 `vpsbandwidth_page_<provider>`, 缺失静默) |
 
-### utils/notify.sh → system-notify()
+### utils/notify.sh → system-notify() / info-notify() / tool-notify()
+
+| 函数 | 语义 / dunst history |
+| ---- | -------------------- |
+| `system-notify <level> <title> <body>` | 结果/错误/警告, **进** history (用户可能错过); `low` 属瞬时状态, 自动 `-c history-ignore` |
+| `info-notify <level> <title> <body>` | normal 级即时反馈 (进度/校验/无数据), **不进** history |
+| `tool-notify <level> <title> <body>` | 工具类反馈, `-c tools` (dunstrc `history_ignore = yes`) |
+
+分类原则: "下载中 / 已复制 / 已切换 / 无数据 / 校验失败提示" 用 low 或 `info-notify`; "下载完成 / 已保存 / 失败 / 工具缺失 / 阈值告警" 用 `system-notify`。新增通知按此选函数, 否则会污染 `dunstctl count history` (托盘角标) 与历史菜单 (`rofi/scripts/notification.sh`)。回归测试 `tests/notify_test.sh`。
 
 被以下脚本调用:
-`brightness.sh` `calendar.sh` `keyboard.sh` `lock.sh` `volume.sh` `dwm-status-tools.sh` `dwm-statuscmd.sh` `sing-box.sh` `dae.sh` `wallpaper.sh` `tools/theme.sh` `yt-dlp-wrapper.sh` `scrcpy.sh` (tool-notify)
+`brightness.sh` `calendar.sh` `keyboard.sh` `lock.sh` `volume.sh` `dwm-status-tools.sh` `dwm-statuscmd.sh` `sing-box.sh` `dae.sh` `wallpaper.sh` `tools/theme.sh` `yt-dlp-wrapper.sh` `scrcpy.sh` (tool-notify) `quicklinks-mode.sh` (tool-notify) `qrcode.sh` (system/info-notify)
 
 ### utils/monitor.sh
 
@@ -900,6 +908,10 @@ calendar-lunar|󰃚|Lunar Calendar|
 - **热重启会固定重跑一次 interval 任务已修复 (VPS 流量/天气被限流)**: `interval_update_daemon` 原用内存变量 `last_slot` 记调度状态, 新进程从 -1 起算, 于是 dwm 每次 SIGHUP 重启 (`autostart.sh` → `dwm-status.sh reboot` → `reboot_daemon` 重建全部 daemon) 都会立刻再跑一次 `update_vps_bandwidth` (两步 HTTP) / `update_weather`; 频繁切主题/重启 dwm 就成了对厂商 API 的固定多发请求, 会触发限流甚至封控。现把上次执行时间落盘到 `$DWM_STATUS_INTERVAL_DIR/interval-<task>.last` (默认 `/tmp/dwm-status`, 测试可覆盖), 启动时读取并在「距上次不足 interval」时跳过; 时间戳在执行前写入 (执行中重启也不重发), 冷启动 (`/tmp` 已清空)、状态损坏或时间戳在未来 (时钟回退) 均 fail-open 立即执行一次。回归测试 `tests/status-interval-daemon_test.sh` (旧代码 B/C 组 FAIL)
 - `tools/calendar.sh:3` source 路径已修复为 `$(dirname "$0")/../utils/notify.sh`
 - **电池条没按比例绘制已修复**: 原填充宽 `inside_w * ((percent + 50) / 100)` 把四舍五入写进了整除 —— 外层 `(percent+50)/100` 只有 0 或 1, 表现为 <50% 全空、≥50% 直接跳到近满格; 且外框颜色靠上一 block 的 `^c` 漏色决定。现电池/额度条合并为 `bar_gauge`, 填充按 `inner * pct / 100`, 非零比例至少留 1px (低电量仍可见), 外框与填充统一按 fg 上色。回归测试 `tests/status-bar-gauge_test.sh` (几何/端子/方向/边界/调用方静态守卫)
+
+### 通知（dunst）
+
+- **瞬时通知污染 history 已修复**: `system-notify` 原来不带 category, dunst 默认把每条消息都压进 history (`dunstctl count history`), 托盘角标与 `rofi/scripts/notification.sh` 历史菜单里混满 "下载中 / 已复制 / 已切换 / 无数据 / 校验失败" 这类过程信息, 看起来像错过了重要通知。现 `low` 级自动 `-c history-ignore`; normal 级的即时反馈改用 `info-notify` (显式 `-c history-ignore`); 结果/错误/警告保持 `system-notify` (下载完成/已保存/失败/工具缺失)。dunstrc 的 `[history-ignore]` 规则按 category 提供 `history_ignore = yes`; 分类约定与调用点见 "utils/notify.sh" 小节。回归测试 `tests/notify_test.sh` (旧代码 B1/C1 及静态守卫 FAIL)。
 
 ### 状态托盘（dwm-tray.py）
 

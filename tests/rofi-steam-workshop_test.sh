@@ -25,6 +25,7 @@ check() { # desc cond
 NOTIFY_LOG="$TEST_DIR/notify.log"
 : >"$NOTIFY_LOG"
 system-notify() { printf '%s|%s|%s\n' "$1" "$2" "${3//$'\n'/\\n}" >>"$NOTIFY_LOG"; }
+info-notify() { printf '%s|%s|%s\n' "$1" "$2" "${3//$'\n'/\\n}" >>"$NOTIFY_LOG"; }
 module_input() { echo CALLED >>"$TEST_DIR/input.called"; printf '%s' "${MODULE_INPUT_RET:-}"; }
 module_sub_rofi() { echo CALLED >>"$TEST_DIR/sub.called"; printf '%s' "${MODULE_SUB_RET:-}"; }
 module_confirm() { echo CALLED >>"$TEST_DIR/confirm.called"; [[ "${MODULE_CONFIRM_RET:-Yes}" == "Yes" ]]; }
