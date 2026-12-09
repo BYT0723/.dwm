@@ -179,7 +179,7 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 | `module.sh` | 系统模块管理 (picom/网络/蓝牙/主题/壁纸/...) | rofi / nmcli / bluetoothctl / tools/* |
 | `lib-module.sh` | rofi 模块菜单框架 (parse/loop/confirm) | rofi / util.sh |
 | `util.sh` | icon / 配置读写工具 | jq |
-| `mpd.sh` | MPD 音乐控制器（含 readpicture 封面缓存复用） | mpd / mpc |
+| `mpd.sh` | MPD 音乐控制器（封面缓存 / 四态播放模式 / 音量滑块 / OSD+桌面歌词） | mpd / mpc / yad / osdlyrics |
 | `screenshot.sh` | 截图菜单 | tools/screenshot.sh |
 | `screencast.sh` | 录屏菜单 (含录制中状态/静音开关) | tools/screencast.sh |
 | `emoji.sh` | emoji 选择器 | rofi-emoji |
@@ -227,6 +227,8 @@ bash tests/theme-brightness_test.sh             # 亮度插值纯函数 + apply_
 bash tests/monitor-brightness_test.sh           # DDC bus 解析（含 DP Invalid 回退）+ DDC 滑块防积压
 bash tests/rofi-theme-monitor-brightness_test.sh # yad 滑块 FIFO：OK 保存硬件实测值 / 取消恢复
 bash tests/mpd-cover_test.sh                    # readpicture 分块拉取（-q0 + skip_bytes, 4.1s→~50ms）
+bash tests/mpd-menu-controls_test.sh            # 四态播放模式序列 / 音量滑块实时+回滚
+bash tests/mpd-osd_test.sh                      # OSD+桌面歌词开关 / 冷启动顺序 / Firefox 抢占
 bash tests/quicklinks-mode_test.sh
 bash tests/wallpaper-render_test.sh
 bash tests/wallpaper-theme_test.sh

@@ -3,6 +3,8 @@
 ROFI_DIR="$(dirname "$(dirname "${BASH_SOURCE[0]}")")"
 
 MODULE_THEME="$ROFI_DIR/applets/type-2/style-3.rasi"
+SUBMENU_THEME="$ROFI_DIR/applets/type-1/style-2.rasi"
+SUBMENU_WIDTH=400
 MODULE_WIDTH=800
 MODULE_SEARCH_BAR=false
 
@@ -69,12 +71,13 @@ fi
 # 未安装 mpdris2-rs 时无桥接管, 回退到手动 notify (否则切歌静默)
 _have_mpris() { command -v mpdris2-rs >/dev/null 2>&1; }
 
-# OSD Lyrics 开关: 走公开的 Config D-Bus 服务 (无 CLI);
-# General/display-mode-osd 与托盘「桌面歌词模式」同源, 应用会即时隐藏/重建 OSD 窗口
+# Lyrics 开关: 走公开的 Config D-Bus 服务 (无 CLI);
+# OSD 与桌面滚动歌词是两个独立 key, 应用会即时隐藏/重建对应窗口
 OSD_CONFIG_SERVICE=org.osdlyrics.Config
 OSD_CONFIG_PATH=/org/osdlyrics/Config
 OSD_CONFIG_IFACE=org.osdlyrics.Config
-OSD_CONFIG_KEY=General/display-mode-osd
+LYRIC_KEY_OSD=General/display-mode-osd
+LYRIC_KEY_SCROLL=General/display-mode-scroll
 
 # osdlyrics 0.6.1 没有「指定播放器」的接口: daemon 启动时遍历各 PlayerProxy 的
 # ListActivePlayers(), 取第一个能连上的 MPRIS2 名字。Firefox/WebKit 的 MPRIS 名字
@@ -89,20 +92,35 @@ OSD_MPRIS2_SCRIPT=/usr/lib/osdlyrics/players/mpris2/mpris2.py
 
 _osd_running() { pgrep -x osdlyrics >/dev/null 2>&1; }
 
-_osd_on() {
+_lyric_key() { # osd|scroll
+    case "$1" in
+    osd) printf '%s' "$LYRIC_KEY_OSD" ;;
+    scroll) printf '%s' "$LYRIC_KEY_SCROLL" ;;
+    *) return 1 ;;
+    esac
+}
+
+_lyric_on() { # osd|scroll
     _osd_running || return 1
-    local state
+    local key state
+    key=$(_lyric_key "$1") || return 1
     state=$(busctl --user call --timeout=1 \
         "$OSD_CONFIG_SERVICE" "$OSD_CONFIG_PATH" "$OSD_CONFIG_IFACE" \
-        GetBool s "$OSD_CONFIG_KEY" 2>/dev/null)
+        GetBool s "$key" 2>/dev/null)
     [[ "$state" == "b true" ]]
 }
 
-_osd_set() { # true|false
+_lyric_set() { # osd|scroll true|false
+    local key
+    key=$(_lyric_key "$1") || return 1
     busctl --user call --timeout=1 \
         "$OSD_CONFIG_SERVICE" "$OSD_CONFIG_PATH" "$OSD_CONFIG_IFACE" \
-        SetBool sb "$OSD_CONFIG_KEY" "$1" >/dev/null 2>&1
+        SetBool sb "$key" "$2" >/dev/null 2>&1
 }
+
+# 兼容旧调用/测试
+_osd_on() { _lyric_on osd; }
+_osd_set() { _lyric_set osd "$1"; }
 
 # 当前 daemon 连的是不是 mpd (只在 osdlyrics 已运行时调用, 避免激活 daemon)
 _osd_player_is_mpd() {
@@ -242,9 +260,9 @@ _mpris_override_action() {
     # 写失败按未变处理: 继续用现有/默认配置, 不因生成配置挡住菜单
     mkdir -p "$dir" 2>/dev/null &&
         printf '%s\n' "$want" >"$file" 2>/dev/null || {
-        printf 'start'
-        return
-    }
+            printf 'start'
+            return
+        }
     systemctl --user daemon-reload >/dev/null 2>&1
     printf 'restart'
 }
@@ -257,6 +275,159 @@ _ensure_mpris_bridge() {
         return 0
     fi
     systemctl --user "$(_mpris_override_action)" mpdris2-rs.service >/dev/null 2>&1
+}
+
+# ---- 播放模式 (repeat / random / single 四态) ----
+# 四态模型: order (repeat off) / list (repeat on) / random (repeat+random) /
+# single (repeat+single = 循环当前曲)。repeat 永远最后写, 避免进入 single 时
+# 经过 repeat=off + single=on 的瞬态停止。
+_play_mode_from_flags() { # repeat random single
+    if [[ "$1" != "on" ]]; then
+        printf 'order'
+    elif [[ "$3" == "on" || "$3" == "once" ]]; then
+        printf 'single'
+    elif [[ "$2" == "on" ]]; then
+        printf 'random'
+    else
+        printf 'list'
+    fi
+}
+
+_play_mode_state() {
+    _play_mode_from_flags \
+        "$(mpc status "%repeat%")" \
+        "$(mpc status "%random%")" \
+        "$(mpc status "%single%")"
+}
+
+_play_mode_icon() { # order|list|random|single
+    case "$1" in
+    order) printf '󰐑' ;;
+    list) printf '\uf0b6' ;;
+    random) printf '\uf074' ;;
+    single) printf '󰬺' ;;
+    esac
+}
+
+_set_play_mode() { # order|list|random|single
+    case "$1" in
+    order)
+        mpc -q single off
+        mpc -q random off
+        mpc -q repeat off
+        ;;
+    list)
+        mpc -q single off
+        mpc -q random off
+        mpc -q repeat on
+        ;;
+    random)
+        mpc -q single off
+        mpc -q random on
+        mpc -q repeat on
+        ;;
+    single)
+        mpc -q random off
+        mpc -q single on
+        mpc -q repeat on
+        ;;
+    *) return 1 ;;
+    esac
+}
+
+_play_mode_rows() { # current
+    local mode mark icon label
+    for mode in order list random single; do
+        mark=" "
+        [[ "$mode" == "$1" ]] && mark="✓"
+        case "$mode" in
+        order) icon="󰐑" label="Play in order" ;;
+        list) icon=$'\uf0b6' label="Repeat all" ;;
+        random) icon=$'\uf074' label="Shuffle" ;;
+        single) icon="󰬺" label="Repeat one" ;;
+        esac
+        printf '%s %s  %s\n' "$mark" "$icon" "$label"
+    done
+}
+
+handle_play_mode() {
+    local state choice
+    state=$(_play_mode_state)
+    choice=$(_play_mode_rows "$state" |
+        MODULE_THEME="$SUBMENU_THEME" MODULE_WIDTH="$SUBMENU_WIDTH" \
+            module_sub_rofi "Play Mode" "Current mode")
+    case "$choice" in
+    *"Play in order"*) _set_play_mode order ;;
+    *"Repeat all"*) _set_play_mode list ;;
+    *"Shuffle"*) _set_play_mode random ;;
+    *"Repeat one"*) _set_play_mode single ;;
+    esac
+}
+
+# ---- 音量 ----
+_volume_percent() { # [raw %volume%]
+    local vol="${1:-$(mpc status "%volume%")}"
+    vol="${vol//%/}"
+    vol="${vol// /}"
+    if [[ "$vol" =~ ^-?[0-9]+$ ]]; then
+        printf '%s' "$vol"
+    else
+        printf '%s' "-1"
+    fi
+}
+
+_volume_level() { # pct
+    if (($1 <= 0)); then
+        printf '󰖁'
+    elif (($1 <= 33)); then
+        printf '󰕿'
+    elif (($1 <= 66)); then
+        printf '󰖀'
+    else
+        printf '󰕾'
+    fi
+}
+
+# yad 滑块实时写 MPD 音量; OK 保留, ESC/关闭窗口回滚到打开前的值
+handle_volume() {
+    local vol orig value yad_fd yad_pid tmpdir fifo status
+    vol=$(_volume_percent)
+    if [[ ! "$vol" =~ ^[0-9]+$ ]]; then
+        notify-send -c tools -i dialog-error "Volume" "MPD volume control is not available"
+        return
+    fi
+    if ! command -v yad >/dev/null 2>&1; then
+        notify-send -c tools -i dialog-error "Volume" "yad not found. Please install yad"
+        return
+    fi
+    orig=$vol
+    tmpdir=$(mktemp -d) || return
+    fifo="$tmpdir/out"
+    mkfifo "$fifo" || {
+        rm -rf "$tmpdir"
+        return
+    }
+    yad \
+        --scale \
+        --title="MPD Volume" \
+        --text="Volume" \
+        --min-value=0 \
+        --max-value=100 \
+        --value="$vol" \
+        --step=1 \
+        --print-partial >"$fifo" 2>/dev/null &
+    yad_pid=$!
+    exec {yad_fd}<"$fifo"
+    while IFS= read -r value <&"$yad_fd"; do
+        [[ "$value" =~ ^[0-9]+$ ]] && mpc -q volume "$value"
+    done
+    exec {yad_fd}<&-
+    rm -rf "$tmpdir"
+    wait "$yad_pid"
+    status=$?
+    if ((status != 0)); then
+        mpc -q volume "$orig"
+    fi
 }
 
 if ! mpc status &>/dev/null; then
@@ -329,35 +500,32 @@ if [[ -n "$song_file" ]]; then
         "element { padding: 10px 0px 10px 8px;}"
         "element-text { font: \"JetBrains Mono Nerd Font 18\";}"
         "* { font: \"JetBrains Mono Nerd Font 12\";}"
-        "listview {columns: 8; lines: 1; flow: horizontal;}"
+        "listview {flow: horizontal;}"
     )
 fi
 
 play_icon=$([[ "$status" == "playing" ]] && echo "" || echo "")
 play_label=$([[ "$status" == "playing" ]] && echo "Pause" || echo "Play")
 
-# Repeat/Random 高亮索引 (基于注册表行序)
-active_idx="" urgent_idx=""
-[[ "$repeat_state" == "on" ]] && active_idx="4"
-[[ "$repeat_state" == "off" ]] && urgent_idx="4"
-[[ "$random_state" == "on" ]] && active_idx="${active_idx}${active_idx:+,}5"
-[[ "$random_state" == "off" ]] && urgent_idx="${urgent_idx}${urgent_idx:+,}5"
-[[ "$single_state" == "on" ]] && active_idx="${active_idx}${active_idx:+,}6"
-[[ "$single_state" == "off" ]] && urgent_idx="${urgent_idx}${urgent_idx:+,}6"
-# OSD 开=高亮; 关保持普通态 (用户主动隐藏歌词, 不标红)
-_osd_on && active_idx="${active_idx}${active_idx:+,}7"
+play_mode=$(_play_mode_from_flags "$repeat_state" "$random_state" "$single_state")
+mode_icon=$(_play_mode_icon "$play_mode")
+volume_pct=$(_volume_percent "$(mpc status "%volume%")")
+volume_icon=$(_volume_level "$volume_pct")
+
+# 歌词入口: 任一歌词窗口开启时高亮 (0-based index 6)
+active_idx=""
+{ _lyric_on osd || _lyric_on scroll; } && active_idx="6"
 MODULE_ACTIVE="$active_idx"
-MODULE_URGENT="$urgent_idx"
+MODULE_URGENT=""
 
 module_parse <<MODULES
 play-pause|${play_icon}|${play_label}|
 stop||Stop|
 prev|󰒮|Previous|
 next|󰒭|Next|
-repeat||Repeat|
-random||Random|
-single|󰬺|Single|
-osd-lyrics|󰨖|OSD Lyrics|
+play-mode|${mode_icon}|Play Mode|
+volume|${volume_icon}|Volume|
+lyrics|󰨖|Lyrics|
 MODULES
 
 _handle_play_icon() {
@@ -372,36 +540,68 @@ _notify_song() { # icon
         "$(get_current_song)"
 }
 
-handle_play_pause() { mpc -q toggle; _notify_song "$(_handle_play_icon)"; }
+handle_play_pause() {
+    mpc -q toggle
+    _notify_song "$(_handle_play_icon)"
+}
 handle_stop() { mpc -q stop; }
-handle_prev() { mpc -q prev; _notify_song "$(_handle_play_icon)"; }
-handle_next() { mpc -q next; _notify_song "$(_handle_play_icon)"; }
-handle_repeat() { mpc -q repeat; }
-handle_random() { mpc -q random; }
-handle_single() { mpc -q single; }
+handle_prev() {
+    mpc -q prev
+    _notify_song "$(_handle_play_icon)"
+}
+handle_next() {
+    mpc -q next
+    _notify_song "$(_handle_play_icon)"
+}
 
-# 运行中 → 翻转 config, 应用自行隐藏/重建 OSD 窗口 (应用留在托盘);
-# 未运行 → 先拉起, 等 Daemon 就绪后再开启 OSD (冷启动先写配置会丢, 见 _osd_wait_daemon)。
-# 打开 OSD 时若当前连的不是 mpd (Firefox/WebKit 抢占), 重启到只暴露 mpd 的过滤代理。
-handle_osd_lyrics() {
+# 运行中 → 翻转目标 key, 应用自行隐藏/重建对应窗口 (应用留在托盘);
+# 未运行 → 先拉起, 等 Daemon 就绪后再开启 (冷启动先写配置会丢, 见 _osd_wait_daemon)。
+# 打开时若当前连的不是 mpd (Firefox/WebKit 抢占), 重启到只暴露 mpd 的过滤代理。
+_lyric_toggle() { # osd|scroll
+    local mode="$1" what
+    case "$mode" in
+    osd) what="OSD lyrics" ;;
+    scroll) what="Desktop lyrics" ;;
+    *) return 1 ;;
+    esac
     if ! _osd_running; then
         if ! command -v osdlyrics >/dev/null 2>&1; then
-            notify-send -c tools -i dialog-error "OSD Lyrics" "osdlyrics not found. Please install osdlyrics"
+            notify-send -c tools -i dialog-error "Lyrics" "osdlyrics not found. Please install osdlyrics"
             return
         fi
         _osd_start_filtered || setsid -f osdlyrics >/dev/null 2>&1
-        _osd_wait_daemon && _osd_set true
+        _osd_wait_daemon && _lyric_set "$mode" true
         return
     fi
     local want=true
-    _osd_on && want=false
+    _lyric_on "$mode" && want=false
     if [[ "$want" == true ]] && ! _osd_player_is_mpd; then
         _osd_stop
         _osd_start_filtered || setsid -f osdlyrics >/dev/null 2>&1
-        _osd_wait_daemon && _osd_set true
+        _osd_wait_daemon && _lyric_set "$mode" true
         return
     fi
-    _osd_set "$want" || notify-send -c tools -i dialog-error "OSD Lyrics" "Failed to toggle OSD lyrics"
+    _lyric_set "$mode" "$want" || notify-send -c tools -i dialog-error "Lyrics" "Failed to toggle $what"
+}
+
+# 兼容旧调用/测试
+handle_osd_lyrics() { _lyric_toggle osd; }
+
+handle_lyrics() {
+    local osd_state scroll_state choice
+    _lyric_on osd && osd_state="on" || osd_state="off"
+    _lyric_on scroll && scroll_state="on" || scroll_state="off"
+    choice=$(
+        printf '󰨖 OSD Lyrics\t%s\n󰯂 Desktop Lyrics\t%s\n' \
+            "$osd_state" "$scroll_state" |
+            column -t -o '           ' -s $'\t' |
+            MODULE_THEME="$SUBMENU_THEME" MODULE_WIDTH="$SUBMENU_WIDTH" \
+                module_sub_rofi "Lyrics" "Toggle lyric windows"
+    )
+    case "$choice" in
+    *"OSD Lyrics"*) _lyric_toggle osd ;;
+    *"Desktop Lyrics"*) _lyric_toggle scroll ;;
+    esac
 }
 
 module_loop

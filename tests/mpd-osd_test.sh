@@ -36,6 +36,10 @@ EOF
 cat >"$MOCK_ROFI/scripts/lib-module.sh" <<'EOF'
 module_parse() { :; }
 module_loop() { :; }
+module_sub_rofi() {
+    cat >/dev/null
+    printf '%s\n' "${MOCK_SUB_CHOICE:-}"
+}
 EOF
 
 cat >"$MOCK_ROFI/applets/type-5/style-2.rasi" <<'EOF'
@@ -113,7 +117,10 @@ if [[ "$*" == *" status "* ]]; then
 fi
 case "$*" in
 *" GetBool "*)
-    printf 'b %s\n' "${MOCK_OSD_STATE:-true}"
+    case "${!#}" in
+    General/display-mode-scroll) printf 'b %s\n' "${MOCK_SCROLL_STATE:-false}" ;;
+    *) printf 'b %s\n' "${MOCK_OSD_STATE:-true}" ;;
+    esac
     ;;
 *" SetBool "*)
     printf '%s\n' "$*" >>"$SET_LOG"
@@ -163,15 +170,19 @@ _osd_on || true
 assert_cond "状态: 进程未运行 → 不调用 busctl" "! grep -q 'GetBool' \"\$BUSCTL_LOG\""
 
 # ---- 2. 菜单高亮 ----
-export MOCK_OSD_RUNNING=1 MOCK_OSD_STATE=true
+export MOCK_OSD_RUNNING=1 MOCK_OSD_STATE=true MOCK_SCROLL_STATE=false
 source_mpd
-assert_cond "菜单: OSD 开 → active 含索引 7" "[[ \",\$MODULE_ACTIVE,\" == *',7,'* ]]"
-assert_cond "菜单: OSD 关 → urgent 不含索引 7" "[[ \",\$MODULE_URGENT,\" != *',7,'* ]]"
+assert_cond "菜单: OSD 开 → active 含索引 6" "[[ \",\$MODULE_ACTIVE,\" == *',6,'* ]]"
+assert_cond "菜单: OSD 开 → urgent 不含索引 6" "[[ \",\$MODULE_URGENT,\" != *',6,'* ]]"
 
-export MOCK_OSD_STATE=false
+export MOCK_OSD_STATE=false MOCK_SCROLL_STATE=false
 source_mpd
-assert_cond "菜单: OSD 关 → active 不含索引 7" "[[ \",\$MODULE_ACTIVE,\" != *',7,'* ]]"
-assert_cond "菜单: OSD 关 → 不高亮 (普通态)" "[[ \",\$MODULE_URGENT,\" != *',7,'* ]]"
+assert_cond "菜单: 两种歌词都关 → active 不含索引 6" "[[ \",\$MODULE_ACTIVE,\" != *',6,'* ]]"
+assert_cond "菜单: 两种歌词都关 → 不高亮 (普通态)" "[[ \",\$MODULE_URGENT,\" != *',6,'* ]]"
+
+export MOCK_OSD_STATE=false MOCK_SCROLL_STATE=true
+source_mpd
+assert_cond "菜单: Desktop 开 → active 含索引 6" "[[ \",\$MODULE_ACTIVE,\" == *',6,'* ]]"
 
 # ---- 3. handler: 运行中翻转 ----
 export MOCK_OSD_RUNNING=1 MOCK_OSD_STATE=true
@@ -183,6 +194,23 @@ export MOCK_OSD_STATE=false
 : >"$SET_LOG"
 handle_osd_lyrics
 assert_cond "handler: OSD 关 → SetBool true" "grep -q 'SetBool sb General/display-mode-osd true' \"\$SET_LOG\""
+
+# ---- 3b. 桌面滚动歌词: 同一套 toggle 走另一个 key ----
+export MOCK_OSD_RUNNING=1 MOCK_OSD_STATE=false MOCK_SCROLL_STATE=false
+: >"$SET_LOG"
+_lyric_toggle scroll
+assert_cond "scroll: 关 → SetBool true" "grep -q 'SetBool sb General/display-mode-scroll true' \"\$SET_LOG\""
+export MOCK_SCROLL_STATE=true
+: >"$SET_LOG"
+_lyric_toggle scroll
+assert_cond "scroll: 开 → SetBool false" "grep -q 'SetBool sb General/display-mode-scroll false' \"\$SET_LOG\""
+
+# ---- 3c. Lyrics 子菜单派发 ----
+export MOCK_SCROLL_STATE=false
+export MOCK_SUB_CHOICE=' 󰯂 Desktop Lyrics   off'
+: >"$SET_LOG"
+handle_lyrics
+assert_cond "submenu: 选 Desktop → SetBool scroll true" "grep -q 'SetBool sb General/display-mode-scroll true' \"\$SET_LOG\""
 
 # ---- 4. handler: 未运行 → 先拉起, 等 Daemon 就绪后再开 OSD ----
 export MOCK_OSD_RUNNING=0 MOCK_OSD_STATE=false MOCK_DAEMON_READY_AFTER=3
@@ -228,6 +256,20 @@ handle_osd_lyrics
 assert_cond "mpd: 不 pkill" "! grep -q -- '-x osdlyrics' \"\$PKILL_LOG\""
 assert_cond "mpd: 直接 SetBool true" "grep -q 'SetBool sb General/display-mode-osd true' \"\$SET_LOG\""
 assert_cond "mpd: 不重启代理" "! grep -q 'xdg-dbus-proxy' \"\$SETSID_LOG\""
+
+# ---- 4f. Desktop 冷启动同样先启动再写 ----
+reset_osd
+export MOCK_OSD_RUNNING=0 MOCK_SCROLL_STATE=false MOCK_DAEMON_READY_AFTER=1
+_lyric_toggle scroll
+assert_cond "scroll cold: 先拉起 osdlyrics" "grep -q 'osdlyrics' \"\$SETSID_LOG\""
+assert_cond "scroll cold: SetBool scroll true" "grep -q 'SetBool sb General/display-mode-scroll true' \"\$SET_LOG\""
+
+# ---- 4g. Desktop 也受 Firefox 抢占影响 → 重启到过滤代理 ----
+reset_osd
+export MOCK_OSD_RUNNING=1 MOCK_SCROLL_STATE=false MOCK_CURRENT_PLAYER=firefox MOCK_DAEMON_READY_AFTER=1
+_lyric_toggle scroll
+assert_cond "scroll firefox: pkill 旧实例" "grep -q -- '-x osdlyrics' \"\$PKILL_LOG\""
+assert_cond "scroll firefox: 重启过滤代理" "grep -q 'xdg-dbus-proxy' \"\$SETSID_LOG\""
 
 # ---- 4e. 过滤代理不可用 → 回退普通启动 ----
 reset_osd
