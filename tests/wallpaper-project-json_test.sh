@@ -96,4 +96,69 @@ check "find: type 大小写无关 (WEB)" '[ -n "$(find_project_dirs "$POOL" 3 WE
 check "find: 无匹配返回非零" '! find_project_dirs "$POOL/bare" 3 web >/dev/null 2>&1'
 check "find: 不存在的根返回非零" '! find_project_dirs "$POOL/nonexistent" 3 web >/dev/null 2>&1'
 
+# ---- find_project_dirs: 创建时间倒序 (web selector 的展示顺序) ----
+# 真实 /tmp 是 tmpfs, readdir 恰为插入逆序, 真 find 无法暴露缺失排序
+# (新旧代码都会"看起来"是最新在前); 故用受控 find/stat 桩钉住
+# "遍历顺序 ≠ 时间顺序", 顺带覆盖 btime 主键与 mtime 回退两条路径。
+SORTBIN="$TEST_DIR/sortbin"
+mkdir -p "$SORTBIN"
+cat >"$SORTBIN/find" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$FAKE_FIND_OUT"
+STUB
+cat >"$SORTBIN/stat" <<'STUB'
+#!/usr/bin/env bash
+# 被测代码只用 -c %W (birth) / -c %Y (mtime) 两种形式
+fmt="$2"
+path="$3"
+case "$fmt" in
+%W)
+    if [ -n "${FAKE_BTIME_FILE:-}" ] && [ -f "$FAKE_BTIME_FILE" ]; then
+        awk -F'\t' -v p="$path" '$1==p {print $2; exit}' "$FAKE_BTIME_FILE"
+    else
+        echo 0
+    fi
+    ;;
+%Y) awk -F'\t' -v p="$path" '$1==p {print $2; exit}' "$FAKE_MTIME_FILE" ;;
+*) echo 0 ;;
+esac
+STUB
+chmod +x "$SORTBIN/find" "$SORTBIN/stat"
+
+S="$TEST_DIR/sort-pool"
+mkdir -p "$S/p-old" "$S/p-mid" "$S/p-new"
+for d in p-old p-mid p-new; do
+    printf '{"title":"%s","file":"index.html","type":"web"}' "$d" >"$S/$d/project.json"
+done
+export FAKE_FIND_OUT="$S/p-mid/project.json"$'\n'"$S/p-old/project.json"$'\n'"$S/p-new/project.json"
+export FAKE_MTIME_FILE="$TEST_DIR/mtimes"
+# mtime 刻意与下面 A) 的 btime 相反 (old 最新 / new 最旧): 只有真按 btime
+# 排序才过, 用 mtime 主键的实现在 A) 会翻车。
+printf '%s\t300\n%s\t200\n%s\t100\n' \
+    "$S/p-old/project.json" "$S/p-mid/project.json" "$S/p-new/project.json" >"$FAKE_MTIME_FILE"
+expected_btime="$S/p-new"$'\n'"$S/p-mid"$'\n'"$S/p-old"
+expected_mtime="$S/p-old"$'\n'"$S/p-mid"$'\n'"$S/p-new"
+
+# A) 支持 btime: 主键 %W 生效 (mtime 顺序与 btime 相反, 两者可区分)
+export FAKE_BTIME_FILE="$TEST_DIR/btimes"
+printf '%s\t100\n%s\t200\n%s\t300\n' \
+    "$S/p-old/project.json" "$S/p-mid/project.json" "$S/p-new/project.json" >"$FAKE_BTIME_FILE"
+sorted=$(PATH="$SORTBIN:$PATH" find_project_dirs "$S" 3 web 2>/dev/null)
+check "find: btime 创建时间倒序 (与遍历顺序无关)" '[ "$sorted" = "$expected_btime" ]'
+
+# B) 无 btime (stat %W=0): 回退 mtime (此时顺序与 A 相反)
+unset FAKE_BTIME_FILE
+sorted=$(PATH="$SORTBIN:$PATH" find_project_dirs "$S" 3 web 2>/dev/null)
+check "find: 无 btime 回退 mtime 倒序" '[ "$sorted" = "$expected_mtime" ]'
+
+# C) 单条 btime 缺失 (awk 无输出) 也逐条回退 mtime; 期望序同时区别于
+#    纯 btime (A) 和纯 mtime (B), 缺回退会得到 new/mid/old。
+FAKE_BTIME_FILE="$TEST_DIR/btimes-partial"
+export FAKE_BTIME_FILE
+printf '%s\t500\n' "$S/p-new/project.json" >"$FAKE_BTIME_FILE"
+expected_partial="$S/p-new"$'\n'"$S/p-old"$'\n'"$S/p-mid"
+sorted=$(PATH="$SORTBIN:$PATH" find_project_dirs "$S" 3 web 2>/dev/null)
+check "find: 单条 btime 缺失回退 mtime" '[ "$sorted" = "$expected_partial" ]'
+unset FAKE_BTIME_FILE
+
 exit "$fail"

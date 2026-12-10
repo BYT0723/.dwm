@@ -386,6 +386,12 @@ project_entry() {
 }
 
 # 枚举含 project.json 且 type 匹配的目录 (一行一个)，type 大小写无关；
+# 输出按创建时间倒序 (web 选择器展示顺序, 最近下载/更新在前):
+#   - 主键 birth time `stat -c %W`; 文件系统不支持 btime 时为 0 (或空),
+#     回退 mtime `stat -c %Y`, 避免全部并列退化成遍历顺序;
+#   - 同秒并列用稳定排序 (`sort -s`) 保持 find 原序, 同批下载内部不乱跳。
+# 工坊更新走 sw_flatten_download 的 rm -rf + mv, 目录/文件重建 → 创建时间刷新
+# → 更新后的壁纸自动回到最前, 无需额外代码。
 # 无匹配/根非法返回 1 (同 find_wallpapers 契约，调用方 `if ! files=$(...)` 可用)。
 # Usage: find_project_dirs <root> <depth> <type>
 find_project_dirs() {
@@ -401,7 +407,7 @@ find_project_dirs() {
     }
     want=$(printf '%s' "$want" | tr '[:upper:]' '[:lower:]')
     local found=()
-    local pj
+    local pj ts
     while IFS= read -r pj; do
         [ -n "$pj" ] || continue
         local d
@@ -409,13 +415,17 @@ find_project_dirs() {
         local t
         t=$(project_type "$d" 2>/dev/null) || continue
         [ "$t" = "$want" ] || continue
-        found+=("$d")
+        # 时间戳 + 目录作为一行 (tab 分隔), 供 sort 按首列数值倒序
+        ts=$(stat -c %W "$pj" 2>/dev/null)
+        [[ "$ts" =~ ^[0-9]+$ ]] && [ "$ts" -gt 0 ] || ts=$(stat -c %Y "$pj" 2>/dev/null)
+        [[ "$ts" =~ ^[0-9]+$ ]] || ts=0
+        found+=("$ts"$'\t'"$d")
     done < <(find -L "$root" -maxdepth "$depth" \( -path '*/templates/*' -o -path '*/.git/*' \) -prune -o -type f -name project.json -print 2>/dev/null)
     if [ ${#found[@]} -eq 0 ]; then
         error "No matching wallpapers found in $root"
         return 1
     fi
-    printf '%s\n' "${found[@]}"
+    printf '%s\n' "${found[@]}" | sort -t $'\t' -k1,1nr -s | cut -f2-
 }
 
 # 返回视频有效显示尺寸: 编码横屏但带 ±90 rotation 元数据的手机竖拍视频实际为竖屏,
