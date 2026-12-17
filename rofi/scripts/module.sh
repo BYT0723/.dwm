@@ -78,6 +78,7 @@ yt-dlp-wrapper|󰎆|YT-DLP Wrapper (downloader)|
 steam-workshop|󰉋|Steam Workshop|
 qrcode|󰐲|QR Code|
 media-transform|󰋩|Media Transform|
+ocr|󰈙|OCR|
 touchpad||Touch Pad|toggle-raw:$WORK_DIR/tools/touchpad.sh status
 screencast|󰑊|Screencast (Recorder)|
 MODULES
@@ -137,6 +138,7 @@ handle_yt_dlp_wrapper() { /bin/bash $ROFI_DIR/scripts/yt-dlp-wrapper.sh; }
 handle_steam_workshop() { /bin/bash $ROFI_DIR/scripts/steam-workshop.sh; }
 handle_qrcode() { /bin/bash "$ROFI_DIR/scripts/qrcode.sh"; }
 handle_media_transform() { /bin/bash "$ROFI_DIR/scripts/media-transform.sh"; }
+handle_ocr() { /bin/bash "$ROFI_DIR/scripts/ocr.sh"; }
 handle_theme() { /bin/bash $ROFI_DIR/scripts/theme.sh; }
 handle_xcolor() { /bin/bash $WORK_DIR/tools/color-picker.sh; }
 handle_wallpaper() { /bin/bash $ROFI_DIR/scripts/wallpaper.sh; }

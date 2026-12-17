@@ -182,5 +182,27 @@ handle_media_transform'
 out=$(run_scenario "" "$g_dispatch")
 check "G5 分派到 rofi/scripts/media-transform.sh" '[[ "$out" == */rofi/scripts/media-transform.sh ]]'
 
+# ---------------- H: OCR 入口 ----------------
+
+out=$(run_scenario "" 'printf %s "${MODULE_LABEL[ocr]:-}"')
+check "H1 标签为 OCR" '[[ "$out" == "OCR" ]]'
+
+out=$(run_scenario "" 'printf %s "${MODULE_ICON[ocr]:-}"')
+check "H2 图标为 󰈙" '[[ "$out" == 󰈙 ]]'
+
+out=$(run_scenario "" 'printf %s "${MODULE_STATUS[ocr]:-}"')
+check "H3 无开关状态" '[[ -z "$out" ]]'
+
+out=$(run_scenario "" 'declare -F handle_ocr')
+check "H4 handle_ocr 存在" '[[ -n "$out" ]]'
+
+h_dispatch='_src=$(declare -f handle_ocr)
+_src=${_src//\/bin\/bash/mock_run}
+eval "$_src"
+mock_run() { printf "RUN:%s\n" "$1"; }
+handle_ocr'
+out=$(run_scenario "" "$h_dispatch")
+check "H5 分派到 rofi/scripts/ocr.sh" '[[ "$out" == */rofi/scripts/ocr.sh ]]'
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))
