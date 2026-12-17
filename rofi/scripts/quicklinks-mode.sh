@@ -26,6 +26,7 @@ source "$ROFI_DIR/scripts/lib-module.sh"
 
 # ---- favicon 缓存 ----
 ICON_CACHE_DIR="${ICON_CACHE_DIR:-$HOME/.cache/dwm/quicklinks-icons}"
+ICON_MIN_PX=48
 # 浏览器 UA: 部分站点 (如 platform.deepseek.com) 对无 UA 请求返回 429 限流
 _UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
@@ -86,37 +87,83 @@ _dl_icon() { # $1=url $2=输出文件
         [[ "$(file -b --mime-type "$2" 2>/dev/null)" == image/* ]]
 }
 
-# 从 HTML 提取 icon link 的 href; 第二参排除子串 (如 apple-touch, 其常为白底大图非期望缩略图)
-_icon_href() { # $1=html $2=排除子串
-    local links
-    links=$(printf '%s' "$1" |
-        grep -oEi '<link[^>]+rel=["'\''][^"'\'']*icon[^"'\'']*["'\''][^>]*>')
-    [[ -n "${2:-}" ]] && links=$(printf '%s' "$links" | grep -viE "$2")
-    printf '%s' "$links" |
-        grep -oEi 'href=["'\''][^"'\'']+["'\'']' |
-        head -n1 |
-        sed -E 's/^href=["'\''](.*)["'\'']$/\1/'
+# 文件实际最大边长 px (SVG 视为无限大, 无法解析返回 0); 缓存文件统一 .png 后缀, 不能用 identify
+_icon_max_dim() { # $1=文件
+    local desc tok a b dim max=0
+    desc=$(file -b "$1" 2>/dev/null) || return 0
+    [[ "${desc,,}" == *svg* ]] && {
+        echo 9999
+        return 0
+    }
+    while IFS= read -r tok; do
+        tok=${tok,,}
+        tok=${tok// /}
+        a=${tok%x*}
+        b=${tok#*x}
+        dim=$a
+        ((b > dim)) && dim=$b
+        ((dim > max)) && max=$dim
+    done < <(printf '%s' "$desc" | grep -oiE '[0-9]+[[:space:]]*x[[:space:]]*[0-9]+')
+    printf '%s' "$max"
 }
 
-# 下载 favicon: ① 页面 HTML 解析真实 favicon (优先标准 rel=icon) → ② 降级链 DuckDuckGo → Google s2 → 站内 /favicon.ico
-# file 校验 MIME 为 image/* 才有效; 全部失败写 .fail 标记 (避免反复请求)
+# 从 HTML 提取最佳 icon link 的 href: SVG > sizes=any > 最大 sizes > apple-touch(180) > 其余; 跳过单色 mask-icon
+_icon_href() { # $1=html
+    local tags tag rel href type sizes score best_score=0 best= rest dim best_dim
+    tags=$(printf '%s' "$1" | grep -oEi '<link[^>]+>')
+    while IFS= read -r tag; do
+        [[ -n "$tag" ]] || continue
+        rel=$(printf '%s' "$tag" | grep -oEi 'rel=["'\''][^"'\'']*["'\'']' | head -n1 | sed -E 's/^rel=["'\''](.*)["'\'']$/\1/')
+        [[ "${rel,,}" == *icon* && "${rel,,}" != *mask-icon* ]] || continue
+        href=$(printf '%s' "$tag" | grep -oEi 'href=["'\''][^"'\'']+["'\'']' | head -n1 | sed -E 's/^href=["'\''](.*)["'\'']$/\1/')
+        [[ -n "$href" ]] || continue
+        type=$(printf '%s' "$tag" | grep -oEi 'type=["'\''][^"'\'']*["'\'']' | head -n1 | sed -E 's/^type=["'\''](.*)["'\'']$/\1/')
+        sizes=$(printf '%s' "$tag" | grep -oEi 'sizes=["'\''][^"'\'']*["'\'']' | head -n1 | sed -E 's/^sizes=["'\''](.*)["'\'']$/\1/')
+        score=16
+        if [[ "${href,,}" =~ \.svg([?#].*)?$ || "${type,,}" == *svg* ]]; then
+            score=100000
+        elif [[ "${sizes,,}" == *any* ]]; then
+            score=10000
+        elif [[ -n "$sizes" ]]; then
+            rest="${sizes,,}" best_dim=0
+            while [[ "$rest" =~ ([0-9]+)[[:space:]]*x[[:space:]]*([0-9]+) ]]; do
+                dim=${BASH_REMATCH[1]}
+                ((BASH_REMATCH[2] > dim)) && dim=${BASH_REMATCH[2]}
+                ((dim > best_dim)) && best_dim=$dim
+                rest=${rest#*"${BASH_REMATCH[0]}"}
+            done
+            score=$best_dim
+            ((score < 16)) && score=16
+        elif [[ "${rel,,}" == *apple-touch* ]]; then
+            score=180
+        fi
+        if ((score > best_score)); then
+            best_score=$score
+            best=$href
+        fi
+    done <<<"$tags"
+    printf '%s' "$best"
+}
+
+# 下载 favicon: ① 页面 HTML 最佳 icon → ② 降级链 DuckDuckGo → Google s2(128) → 站内 /favicon.ico
+# 已知尺寸 <48px 的候选先留最优继续找高清源, 全无高清时才用它; file 校验 MIME 为 image/*; 全失败写 .fail
 _fetch_favicon() {
-    local host="$1" tmp html src
+    local host="$1" tmp best_tmp html src dim best_dim=0
     mkdir -p "$ICON_CACHE_DIR" 2>/dev/null || return 1
     tmp=$(mktemp "$ICON_CACHE_DIR/.favicon.XXXXXX") || return 1
+    best_tmp=$(mktemp "$ICON_CACHE_DIR/.favicon-best.XXXXXX") || {
+        rm -f "$tmp"
+        return 1
+    }
 
-    # 1. 从页面 HTML 中寻找 favicon
+    local -a urls=()
     html=$(curl -fsSL \
         -A "$_UA" \
         --connect-timeout 3 \
         --max-time 5 \
         "https://$host/" 2>/dev/null) || html=
-
     if [[ -n "$html" ]]; then
-        # 优先标准 rel=icon (排除 apple-touch); 仅含 apple-touch 的站点降级取用
-        src=$(_icon_href "$html" apple-touch)
-        [[ -n "$src" ]] || src=$(_icon_href "$html")
-
+        src=$(_icon_href "$html")
         if [[ -n "$src" ]]; then
             case "$src" in
             https://* | http://*) ;;
@@ -124,25 +171,35 @@ _fetch_favicon() {
             /*) src="https://$host$src" ;;
             *) src="https://$host/$src" ;;
             esac
-            if _dl_icon "$src" "$tmp"; then
-                mv "$tmp" "$ICON_CACHE_DIR/$host.png"
-                return 0
-            fi
+            urls+=("$src")
         fi
     fi
+    urls+=(
+        "https://icons.duckduckgo.com/ip3/$host.ico"
+        "https://www.google.com/s2/favicons?domain=$host&sz=128"
+        "https://$host/favicon.ico"
+    )
 
-    # 2. fallback 降级链
-    for src in \
-        "https://icons.duckduckgo.com/ip3/$host.ico" \
-        "https://www.google.com/s2/favicons?domain=$host&sz=64" \
-        "https://$host/favicon.ico"; do
-        if _dl_icon "$src" "$tmp"; then
-            mv "$tmp" "$ICON_CACHE_DIR/$host.png"
+    for src in "${urls[@]}"; do
+        _dl_icon "$src" "$tmp" || continue
+        dim=$(_icon_max_dim "$tmp")
+        if ((dim == 0 || dim >= ICON_MIN_PX)); then
+            mv -f "$tmp" "$ICON_CACHE_DIR/$host.png"
+            rm -f "$best_tmp"
             return 0
+        fi
+        if ((best_dim == 0 || dim > best_dim)); then
+            mv -f "$tmp" "$best_tmp"
+            best_dim=$dim
         fi
     done
 
-    rm -f "$tmp"
+    if ((best_dim > 0)); then
+        mv -f "$best_tmp" "$ICON_CACHE_DIR/$host.png"
+        rm -f "$tmp"
+        return 0
+    fi
+    rm -f "$tmp" "$best_tmp"
     : >"$ICON_CACHE_DIR/$host.png.fail"
     return 1
 }
@@ -309,6 +366,16 @@ _collect_host() {
 # links 与 searcher 的 host 都收集 (searcher url 无 {key} 时取整个域名)
 _ensure_icons() {
     mkdir -p "$ICON_CACHE_DIR" 2>/dev/null || return 0
+    # 一次性清理旧的 <48px 低清缓存 (无法解析尺寸的空/未知文件保留), 之后自动重抓
+    if [[ ! -f "$ICON_CACHE_DIR/.v2" ]]; then
+        local f dim
+        for f in "$ICON_CACHE_DIR"/*.png; do
+            [[ -f "$f" ]] || continue
+            dim=$(_icon_max_dim "$f")
+            ((dim > 0 && dim < ICON_MIN_PX)) && rm -f "$f"
+        done
+        : >"$ICON_CACHE_DIR/.v2"
+    fi
     local entry host surl
     local -A seen=()
     local -a pending=()

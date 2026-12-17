@@ -88,10 +88,14 @@ if [[ -n "${MOCK_CURL_SEQ_FILE:-}" && -s "$MOCK_CURL_SEQ_FILE" ]]; then
 fi
 exit 1
 EOF
-# mock file: MOCK_FILE_MIME 控制 MIME 输出 (默认 image/png)
+# mock file: --mime-type 用 MOCK_FILE_MIME; 常规描述用 MOCK_FILE_DESC (默认 image/png, 无尺寸 → 视为未知)
 cat >"$FAKE_BIN/file" <<'EOF'
 #!/usr/bin/env bash
-echo "${MOCK_FILE_MIME:-image/png}"
+if [[ "$*" == *--mime-type* ]]; then
+    echo "${MOCK_FILE_MIME:-image/png}"
+else
+    echo "${MOCK_FILE_DESC:-image/png}"
+fi
 EOF
 chmod +x "$FAKE_BIN/curl" "$FAKE_BIN/file"
 export PATH="$FAKE_BIN:$PATH"
@@ -164,6 +168,69 @@ export MOCK_CURL_SEQ_FILE="$TEST_DIR/curl-seq" MOCK_FILE_MIME="text/html"
 _fetch_favicon "badcontent.com"
 unset MOCK_CURL_SEQ_FILE MOCK_FILE_MIME
 assert_eq "$([[ -f "$ICON_CACHE_DIR/badcontent.com.png.fail" ]] && echo yes)" "yes" "下载: 内容非 image 全源作废 → .fail 标记"
+
+rm -f "$ICON_CACHE_DIR"/*
+rm -f "$TEST_DIR/curl-url.log"
+# 多候选按 sizes 取最大
+export MOCK_HTML='<link rel="icon" sizes="16x16" href="/small.png"><link rel="icon" sizes="32x32" href="/mid.png"><link rel="icon" sizes="192x192" href="/big.png">' MOCK_CURL_LOG="$TEST_DIR/curl-url.log"
+printf 'ok\nok\n' >"$TEST_DIR/curl-seq"
+export MOCK_CURL_SEQ_FILE="$TEST_DIR/curl-seq"
+_fetch_favicon "example.com"
+unset MOCK_CURL_SEQ_FILE MOCK_HTML MOCK_CURL_LOG
+assert_file_has_lit "$TEST_DIR/curl-url.log" "https://example.com/big.png" "HTML: 多候选按 sizes 选最大 (192x192)"
+if grep -aqE 'small\.png|mid\.png' "$TEST_DIR/curl-url.log"; then
+    echo "FAIL: 多候选不应下载小图"
+    FAIL=1
+else
+    echo "ok: 多候选只下载最大图"
+fi
+
+# SVG 优先于更大位图; mask-icon (单色) 排除
+rm -f "$ICON_CACHE_DIR"/*
+rm -f "$TEST_DIR/curl-url.log"
+export MOCK_HTML='<link rel="mask-icon" href="/mask.svg"><link rel="icon" sizes="512x512" href="/big.png"><link rel="icon" href="/logo.svg">' MOCK_CURL_LOG="$TEST_DIR/curl-url.log"
+printf 'ok\nok\n' >"$TEST_DIR/curl-seq"
+export MOCK_CURL_SEQ_FILE="$TEST_DIR/curl-seq"
+_fetch_favicon "example.com"
+unset MOCK_CURL_SEQ_FILE MOCK_HTML MOCK_CURL_LOG
+assert_file_has_lit "$TEST_DIR/curl-url.log" "https://example.com/logo.svg" "HTML: SVG 优先于 512px 位图且跳过 mask-icon"
+
+# apple-touch-icon 180 优先于 16px 标准 icon
+rm -f "$ICON_CACHE_DIR"/*
+rm -f "$TEST_DIR/curl-url.log"
+export MOCK_HTML='<link rel="icon" sizes="16x16" href="/tiny.png"><link rel="apple-touch-icon" sizes="180x180" href="/touch.png">' MOCK_CURL_LOG="$TEST_DIR/curl-url.log"
+printf 'ok\nok\n' >"$TEST_DIR/curl-seq"
+export MOCK_CURL_SEQ_FILE="$TEST_DIR/curl-seq"
+_fetch_favicon "example.com"
+unset MOCK_CURL_SEQ_FILE MOCK_HTML MOCK_CURL_LOG
+assert_file_has_lit "$TEST_DIR/curl-url.log" "https://example.com/touch.png" "HTML: apple-touch 180 优先于 16px icon"
+
+# 低清候选 (<48px) 继续走降级链; 无高清源时保留最佳低清候选
+rm -f "$ICON_CACHE_DIR"/*
+rm -f "$TEST_DIR/curl-url.log"
+export MOCK_HTML='<link rel="icon" href="/small.png">' MOCK_CURL_LOG="$TEST_DIR/curl-url.log" MOCK_FILE_DESC="PNG image data, 16 x 16, 8-bit/color RGBA, non-interlaced"
+printf 'ok\nok\nfail\nok\n' >"$TEST_DIR/curl-seq"
+export MOCK_CURL_SEQ_FILE="$TEST_DIR/curl-seq"
+_fetch_favicon "example.com"
+unset MOCK_CURL_SEQ_FILE MOCK_HTML MOCK_CURL_LOG MOCK_FILE_DESC
+assert_file_has_lit "$TEST_DIR/curl-url.log" "https://www.google.com/s2/favicons?domain=example.com&sz=128" "低清: 16px 候选触发高清降级 (Google sz=128)"
+assert_eq "$([[ -f "$ICON_CACHE_DIR/example.com.png" ]] && wc -c <"$ICON_CACHE_DIR/example.com.png")" "7" "低清: 无高清源时仍保存低清候选"
+
+# 高清候选 (>=48px) 直接采用, 不再请求降级链
+rm -f "$ICON_CACHE_DIR"/*
+rm -f "$TEST_DIR/curl-url.log"
+export MOCK_HTML='<link rel="icon" sizes="64x64" href="/icon-64.png">' MOCK_CURL_LOG="$TEST_DIR/curl-url.log" MOCK_FILE_DESC="PNG image data, 64 x 64, 8-bit/color RGBA, non-interlaced"
+printf 'ok\nok\n' >"$TEST_DIR/curl-seq"
+export MOCK_CURL_SEQ_FILE="$TEST_DIR/curl-seq"
+_fetch_favicon "example.com"
+unset MOCK_CURL_SEQ_FILE MOCK_HTML MOCK_CURL_LOG MOCK_FILE_DESC
+assert_file_has_lit "$TEST_DIR/curl-url.log" "https://example.com/icon-64.png" "高清: 64px 候选直接采用"
+if grep -aqE 'duckduckgo|google\.com' "$TEST_DIR/curl-url.log"; then
+    echo "FAIL: 高清候选不应走降级链"
+    FAIL=1
+else
+    echo "ok: 高清候选不触发降级链"
+fi
 
 rm -rf "$ICON_CACHE_DIR" && mkdir -p "$ICON_CACHE_DIR"
 
@@ -393,6 +460,34 @@ wait
 assert_eq "$([[ -f "$ICON_CACHE_DIR/github.com.png" ]] && echo yes)" "yes" "预取: 同域多链接只下载一次 → png 落盘"
 assert_eq "$(head -1 "$TEST_DIR/curl-seq" 2>/dev/null)" "" "预取: 序列仅消耗一次"
 unset MOCK_CURL_SEQ_FILE
+
+# 迁移: 旧 <48px 缓存删除并重新抓取 (一次, .v2 标记)
+wait
+rm -rf "$ICON_CACHE_DIR" && mkdir -p "$ICON_CACHE_DIR"
+printf 'OLD16' >"$ICON_CACHE_DIR/github.com.png"
+_load
+printf 'ok\nok\n' >"$TEST_DIR/curl-seq"
+export MOCK_CURL_SEQ_FILE="$TEST_DIR/curl-seq" MOCK_FILE_DESC="PNG image data, 16 x 16, 8-bit/color RGBA, non-interlaced"
+_ensure_icons
+wait
+assert_file_has_lit "$ICON_CACHE_DIR/github.com.png" "FAKEIMG" "迁移: 旧低清缓存 (<48px) 删除并重抓"
+assert_eq "$(wc -c <"$ICON_CACHE_DIR/github.com.png")" "7" "迁移: 重抓内容落盘"
+assert_eq "$([[ -f "$ICON_CACHE_DIR/.v2" ]] && echo yes)" "yes" "迁移: 写入版本标记"
+unset MOCK_CURL_SEQ_FILE MOCK_FILE_DESC
+
+# 迁移: 已 >=48px 缓存保留不重抓
+wait
+rm -rf "$ICON_CACHE_DIR" && mkdir -p "$ICON_CACHE_DIR"
+printf 'OLD64' >"$ICON_CACHE_DIR/github.com.png"
+_load
+printf 'ok\n' >"$TEST_DIR/curl-seq"
+export MOCK_CURL_SEQ_FILE="$TEST_DIR/curl-seq" MOCK_FILE_DESC="PNG image data, 64 x 64, 8-bit/color RGBA, non-interlaced"
+_ensure_icons
+wait
+assert_eq "$(cat "$ICON_CACHE_DIR/github.com.png")" "OLD64" "迁移: 高清缓存保留"
+assert_eq "$(head -1 "$TEST_DIR/curl-seq")" "ok" "迁移: 高清缓存不触发下载"
+unset MOCK_CURL_SEQ_FILE MOCK_FILE_DESC
+
 cat >"$CONFIG" <<'JSON'
 {"links":[
   {"name":"GitHub","url":"https://github.com","id":"id-1"},
