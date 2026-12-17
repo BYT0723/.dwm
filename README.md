@@ -38,7 +38,7 @@
 | `source tools/monitor-brightness.sh`（`read_brightness`/`set_brightness`） | 单屏亮度：eDP 走 `brightnessctl`，外接屏走 `ddcutil setvcp 10`（DP aux 总线回退 + bus 文件缓存） |
 | `bash tests/<name>_test.sh` | 回归测试（完整列表 `ls tests/*_test.sh`；全部零外部显示依赖，mock xrandr/ddcutil 等外部命令） |
 
-常用 rofi 入口（`rofi/scripts/` 均为 `module_loop` 注册表菜单，`key|icon|label|status` 四列，见 AGENTS.md §Rofi 模块注册表规范）：`module.sh`（系统总控）、`theme.sh`（主题/亮度/过渡锚点）、`wallpaper.sh`（壁纸/组/随机参数）、`quicklinks-mode.sh`（书签+`@引擎`搜索）、`mpd.sh`（音乐+封面）、`yt-dlp-wrapper.sh`（下载）、`screenshot.sh` / `screencast.sh` / `sing-box.sh` / `scrcpy.sh` / `sddm.sh` / `media-scraping.sh` / `notification.sh` / `emoji.sh`。
+常用 rofi 入口（`rofi/scripts/` 均为 `module_loop` 注册表菜单，`key|icon|label|status` 四列，见 AGENTS.md §Rofi 模块注册表规范）：`module.sh`（系统总控）、`theme.sh`（主题/亮度/过渡锚点）、`wallpaper.sh`（壁纸/组/随机参数）、`quicklinks-mode.sh`（书签+`@引擎`搜索）、`mpd.sh`（音乐+封面）、`yt-dlp-wrapper.sh`（下载）、`media-transform.sh`（图片镜像/旋转）、`screenshot.sh` / `screencast.sh` / `sing-box.sh` / `scrcpy.sh` / `sddm.sh` / `media-scraping.sh` / `notification.sh` / `emoji.sh`。
 
 ## Architecture
 
@@ -76,7 +76,7 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 | 包名 | 用途 | 使用位置 |
 | ---- | ---- | -------- |
 | `rofi` | 应用启动器 / dmenu | dwm-launcher.sh / rofi/scripts/* / powermenu |
-| `kitty` | 默认终端模拟器 | dwm-launcher.sh / dwm-statuscmd.sh / wallpaper.sh (yazi 选择器) |
+| `kitty` | 默认终端模拟器 | dwm-launcher.sh / dwm-statuscmd.sh / wallpaper.sh / media-transform.sh (yazi 选择器) |
 | `dunst` `libnotify` | 通知守护进程 / 接口 | 全部脚本 (system-notify) |
 | `jq` | JSON 解析 | dwm-status-tools.sh / weather.sh / screencast.sh / theme.sh / wallpaper.sh / sing-box.sh / media-scraping.sh / notification.sh / quicklinks-mode.sh |
 | `acpi` | 电池状态 | dwm-status-tools.sh / dwm-statuscmd.sh |
@@ -92,7 +92,8 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 | `dconf` | gsettings (portal color-scheme) | theme.sh (Firefox content 亮暗跟随) |
 | `xwallpaper` | 壁纸渲染 (图片/视频/网页, client+daemon IPC) | wallpaper-lib.sh / wallpaper-render.sh / autostart.sh |
 | `flameshot` | 截图 | tools/screenshot.sh |
-| `xclip` | 剪贴板 | tools/screenshot.sh / color-picker.sh / yt-dlp-wrapper.sh |
+| `xclip` | 剪贴板 | tools/screenshot.sh / color-picker.sh / yt-dlp-wrapper.sh / media-transform.sh (--clipboard) |
+| `imagemagick` (`magick`) | 图片镜像/旋转 (flip/rotate 90°/180°/270° 顺时针) | tools/media-transform.sh |
 | `nsxiv` | 截图预览 / 图片查看 | tools/screenshot.sh |
 | `xcolor` | 屏幕取色 | tools/color-picker.sh / module.sh |
 | `ffmpeg` `ffprobe` | 屏幕录制 / 视频处理 / 壁纸旋转检测 | tools/screencast.sh / yt-dlp.sh / wallpaper-lib.sh |
@@ -154,6 +155,7 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 | `theme.sh` | 亮/暗主题切换 + 日出日落自动切换（含亮度渐变） | xrdb / xsettingsd / gsettings / dunstctl / curl / jq / monitor-brightness.sh |
 | `yt-dlp.sh` | yt-dlp 音视频下载 + opus 转码 | yt-dlp / ffmpeg / ffprobe |
 | `color-picker.sh` | 屏幕取色 (复制到剪贴板) | xcolor / xclip |
+| `media-transform.sh` | 图片方向修正 (水平/垂直镜像、顺时针旋转 90°/180°/270°；文件/剪贴板输入，默认另存) | magick / xclip / yazi(yad) |
 | `clear-cache.sh` | 清理 ~/.cache 过期文件 | find |
 
 ### utils/ (被其他脚本 source)
@@ -193,6 +195,7 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 | `scrcpy.sh` | Android 投屏 (有/无线连接) | scrcpy / android-tools |
 | `sing-box.sh` | 代理切换 (Clash API) | sing-box / curl / jq |
 | `yt-dlp-wrapper.sh` | yt-dlp 下载 UI (音频/视频/-F) | yt-dlp / tools/yt-dlp.sh |
+| `media-transform.sh` | 图片方向修正菜单 (镜像、顺时针旋转 90°/180°/270°；剪贴板含图片时才选 Clipboard/Image file…，否则直接文件选择；成功后通知并打开输出图片) | tools/media-transform.sh / magick / xclip / yazi (kitty 启动，yad 回退) / xdg-open |
 
 ### rofi/ (主题)
 
@@ -238,6 +241,8 @@ bash tests/screen-lock_test.sh                  # 锁屏链路: 单一权威 / �
 bash tests/lock-mute_test.sh                    # 锁屏静音: 快照时机 / 全 sink 静音 / 只还原本次改过的（含 SIGTERM 兜底）
 bash tests/status-interval-daemon_test.sh       # interval daemon: 热重启同 interval 内不重复请求（VPS/天气限流）
 bash tests/notify_test.sh                       # 通知分类: low/info 不进 dunst history, 结果/错误保留
+bash tests/media-transform_test.sh              # 图片翻转/旋转 CLI: 像素/命名/原子输出/剪贴板
+bash tests/rofi-media-transform_test.sh         # rofi 菜单: 剪贴板探测/输入来源/文件选择回退/取消/通知/成功后打开
 ```
 
 上面是常用用例，完整列表 `ls tests/*_test.sh`。

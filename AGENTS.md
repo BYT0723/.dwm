@@ -45,6 +45,7 @@ tools/volume.sh ──sources──► utils/notify.sh
 tools/touchpad.sh ──sources──► 无外部脚本
 tools/avtool.sh ──sources──► 无外部脚本 (organize_av.sh + check_rescrape.sh 合并); ──requires─► curl, jq, rsync; organize 子命令演员解析优先 av-wiki WordPress REST (`/wp-json/wp/v2/posts?slug=<番号小写>`, 取 `AV女優名` 的 `<a>` 文本, 只含女优, 多人→_共演), 未命中回退 metatube `/v1/movies/search` 按番号聚合搜索 (只取 number/id 精确命中、演员最多; JavBus 常缺演员而 DUGA 等源有), 再回退直查 `JavBus/<code>`; check/identify 子命令走 Jellyfin API (识别逻辑:按文件名搜索并自动应用番号精确命中,check --fix 与 identify 共用 _identify_one)
 tools/qrcode.sh ──requires──► qrencode, zbarimg, xclip (剪贴板子命令), coreutils (cksum/timeout/iconv); ◄──called by── rofi/scripts/qrcode.sh
+tools/media-transform.sh ──requires──► magick, xclip (--clipboard), coreutils (mktemp/timeout/date/mv); ◄──called by── rofi/scripts/media-transform.sh
 tools/security-scan.sh ──sources──► utils/notify.sh; ──requires──► clamscan, find, stat, getcap, flock, nice/ionice, systemctl (user timer); ──state──► `${XDG_STATE_HOME:-~/.local/state}/dwm/security-scan/` (`state` + `latest.log` + `reports/scan-*.log`); ──units──► systemd/user/dwm-security-scan.{service,timer} (`install` 软链到 `~/.config/systemd/user`, 周日 09:00 + Persistent=true; 缺库时经 polkit 启用 clamav-freshclam.service)
 utils/form.sh ──sources──► 无外部脚本; ──requires─► jq, yad (优先) / zenity (fallback); 环境变量 FORM_BACKEND/FORM_CSS/FORM_WIDTH/FORM_FONT (yad 字体)/FORM_TITLE (对话框标题)
 utils/url.sh ──sources──► 无外部脚本
@@ -75,6 +76,7 @@ rofi/scripts/dae.sh        ──sources──► rofi/scripts/lib-module.sh, ut
 rofi/scripts/scrcpy.sh    ──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, utils/notify.sh
 rofi/scripts/theme.sh──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, tools/theme.sh
 rofi/scripts/qrcode.sh──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, utils/notify.sh; ──requires──► yad, xclip, xdg-mime/xdg-open; ──calls──► tools/qrcode.sh (generate/scan/clip-kind/clip-text/dir)
+rofi/scripts/media-transform.sh──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, utils/notify.sh; ──requires──► magick, xclip (探测剪贴板是否含图片 + CLI --clipboard), yazi (chooser via `$TERMINAL`/默认 kitty，回退 yad --file), xdg-open (成功后打开输出图片); ──calls──► tools/media-transform.sh (flip h/v, rotate 90/180/270 顺时针；--clipboard)
 rofi/scripts/dunst-menu.sh──sources──► 无外部脚本 (dunst 的 dmenu 实现: stdin action/URL 行 → rofi applets/type-2/style-2 → stdout 原始行, `-format i` 序号回映射); ──invoked by── dunst (dunstrc `dmenu = ~/.dwm/rofi/scripts/dunst-menu.sh`)
 
 # 死代码 (未被任何脚本 source)
@@ -160,7 +162,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 分类原则: "下载中 / 已复制 / 已切换 / 无数据 / 校验失败提示" 用 low 或 `info-notify`; "下载完成 / 已保存 / 失败 / 工具缺失 / 阈值告警" 用 `system-notify`。新增通知按此选函数, 否则会污染 `dunstctl count history` (托盘角标) 与历史菜单 (`rofi/scripts/notification.sh`)。回归测试 `tests/notify_test.sh`。
 
 被以下脚本调用:
-`brightness.sh` `calendar.sh` `keyboard.sh` `lock.sh` `volume.sh` `dwm-status-tools.sh` `dwm-statuscmd.sh` `sing-box.sh` `dae.sh` `wallpaper.sh` `tools/theme.sh` `yt-dlp-wrapper.sh` `scrcpy.sh` (tool-notify) `quicklinks-mode.sh` (tool-notify) `qrcode.sh` (system/info-notify) `tools/security-scan.sh`
+`brightness.sh` `calendar.sh` `keyboard.sh` `lock.sh` `volume.sh` `dwm-status-tools.sh` `dwm-statuscmd.sh` `sing-box.sh` `dae.sh` `wallpaper.sh` `tools/theme.sh` `yt-dlp-wrapper.sh` `scrcpy.sh` (tool-notify) `quicklinks-mode.sh` (tool-notify) `qrcode.sh` (system/info-notify) `media-transform.sh` (rofi wrapper system-notify) `tools/security-scan.sh`
 
 ### utils/monitor.sh
 
@@ -334,6 +336,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `handle_yt_dlp_wrapper()` | module.sh (YT-DLP Wrapper → rofi/scripts/yt-dlp-wrapper.sh) |
 | `handle_steam_workshop()` | module.sh (Steam Workshop → rofi/scripts/steam-workshop.sh) |
 | `handle_qrcode()`         | module.sh (QR Code → rofi/scripts/qrcode.sh)                 |
+| `handle_media_transform()` | module.sh (Media Transform → rofi/scripts/media-transform.sh) |
 | `handle_xcolor()`         | module.sh (Color Picker → xcolor + xclip + dunstify)        |
 | `handle_wallpaper()`      | module.sh (Wallpaper → rofi/scripts/wallpaper.sh)           |
 | `handle_touchpad()`       | module.sh (Touch Pad → tools/touchpad.sh toggle)            |
@@ -384,6 +387,30 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `_recover_utf8()` | scan — zbar 对无 ECI 的 QR byte 模式可能按 ISO-8859-1 解码; UTF-8→ISO-8859-1 还原字节后可被 UTF-8 校验则采用 |
 | `_cleanup()` | `_tmp` 临时文件 EXIT trap |
 
+### rofi/scripts/media-transform.sh
+
+| 函数 | 调用者 / 说明 |
+| ---- | ------------- |
+| `_notify()` | system-notify 包装 (标题 `Media Transform`) |
+| `_require_tools()` | `_choose_input` — 校验 magick 与 CLI 存在/可执行，缺失 critical 通知 |
+| `_apply()` | `_choose_input` — 执行 CLI，成功 normal 通知输出路径并后台 `$XOPEN` (默认 `xdg-open`) 打开图片，失败 critical 通知 stderr (不打开) |
+| `_pick_file()` | `_choose_input` — Yazi chooser (`$TERMINAL` 默认 kitty 启动 `yazi --chooser-file`, 起始 `~/Pictures`/`~`) 优先，终端/yazi 不可用回退 `yad --file`；取消/空静默 |
+| `_clipboard_has_image()` | `_choose_input` — `timeout 2 xclip -selection clipboard -o -t TARGETS` 查是否有 `^image/` 目标；xclip 缺失/失败返回非 0 |
+| `_choose_input()` | `handle_flip_h` / `handle_flip_v` / `handle_rot90` / `handle_rot180` / `handle_rot270` — 剪贴板含图片时才用 `module_sub_rofi` 选 `Clipboard` / `Image file…`，否则跳过菜单直接 `_pick_file`；取消静默 |
+| `handle_flip_h()` / `handle_flip_v()` / `handle_rot180()` / `handle_rot90()` / `handle_rot270()` | 注册表 `flip-h` / `flip-v` / `rot180` / `rot90` / `rot270` — 输入来源/文件选择 → CLI (flip h / flip v / rotate 180 / rotate 90 / rotate 270，顺时针) |
+
+### tools/media-transform.sh (CLI)
+
+| 函数 | 调用者 / 说明 |
+| ---- | ------------- |
+| `_cleanup()` | EXIT/HUP/INT/TERM trap — 删除 `_tmp_files` 临时文件 |
+| `die()` / `usage()` | 错误 stderr + exit 1 / 用法 stderr + exit 2 |
+| `choose_output()` | `file_flow` / `clipboard_flow` — 目标目录内首个空闲路径 (已存在或 symlink 递增 `-2`, `-3`…, 永不覆盖) |
+| `process_image()` | `file_flow` / `clipboard_flow` — 目标目录 `mktemp --suffix`，`magick <src> -auto-orient <op...> [quality] <tmp>`（JPEG `-quality 100`，WebP `-define webp:lossless=true`，PNG 默认）后 `mv`；失败/空输出/移动失败非 0 |
+| `file_flow()` | `main` (文件输入/剪贴板文本) — 校验普通文件与扩展名（`.jpg/.jpeg/.png/.webp` 大小写不敏感，保留原扩展名大小写），输出源目录 `<stem>-<op-suffix>.<ext>`，stdout 仅绝对路径 |
+| `clipboard_flow()` | `main` (`--clipboard`) — `timeout 2 xclip ... -t TARGETS` 优先 `image/png` 否则首个 `image/*` → 读图片，输出 `${MEDIA_TRANSFORM_CLIP_DIR:-$HOME/Pictures}/clip-<YYYYmmdd-HHMMSS>-<op-suffix>.png`；无 image target 则读文本 trim 后须为单个已存在普通文件路径 |
+| `main()` | 顶层 — 仅接受 `flip h` / `flip v` / `rotate 90` / `rotate 180` / `rotate 270` + `<file|--clipboard>`；旋转角度顺时针；检查 `magick`；分派 `clipboard_flow`/`file_flow` |
+
 ### rofi/scripts/lib-module.sh
 
 外部 theme-str 数组 (追加在内置 `-theme-str` 之后、`-theme` 之前, 覆盖 rasi 定义, 可选不设):
@@ -391,9 +418,9 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 
 | 函数                  | 调用者                                                                                                                                                                                                                                                                                               |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `module_parse()`      | module.sh, sddm.sh, screenshot.sh, media-scraping.sh, screencast.sh, theme.sh, yt-dlp-wrapper.sh, wallpaper.sh, scrcpy.sh, mpd.sh (读取注册表)                                                                                                                                                                          |
-| `module_loop()`       | module.sh, sddm.sh, screenshot.sh, media-scraping.sh, screencast.sh, scrcpy.sh, wallpaper.sh (while 循环持续调用, ESC 退出), theme.sh, yt-dlp-wrapper.sh (主循环, 唯一入口) |
-| `module_sub_rofi()`   | module.sh (handle_network, handle_bluetooth, handle_audio_output 的子菜单), sddm.sh (handle_set_theme, handle_set_config 的子菜单), scrcpy.sh (handle_lan_scan 的子菜单), wallpaper.sh (monitor_selection / handle_group / handle_property 的子菜单), sing-box.sh (主菜单), yt-dlp-wrapper.sh (格式/清晰度子菜单); 第三参可选 ellipsize 模式 `start\|middle\|end` (默认不传, rofi 默认 end), 长行截断时用 middle 可保留右侧 value |
+| `module_parse()`      | module.sh, media-transform.sh, sddm.sh, screenshot.sh, media-scraping.sh, screencast.sh, theme.sh, yt-dlp-wrapper.sh, wallpaper.sh, scrcpy.sh, mpd.sh (读取注册表)                                                                                                                                                                          |
+| `module_loop()`       | module.sh, media-transform.sh, sddm.sh, screenshot.sh, media-scraping.sh, screencast.sh, scrcpy.sh, wallpaper.sh (while 循环持续调用, ESC 退出), theme.sh, yt-dlp-wrapper.sh (主循环, 唯一入口) |
+| `module_sub_rofi()`   | media-transform.sh (_choose_input 输入来源子菜单), module.sh (handle_network, handle_bluetooth, handle_audio_output 的子菜单), sddm.sh (handle_set_theme, handle_set_config 的子菜单), scrcpy.sh (handle_lan_scan 的子菜单), wallpaper.sh (monitor_selection / handle_group / handle_property 的子菜单), sing-box.sh (主菜单), yt-dlp-wrapper.sh (格式/清晰度子菜单); 第三参可选 ellipsize 模式 `start\|middle\|end` (默认不传, rofi 默认 end), 长行截断时用 middle 可保留右侧 value |
 | `module_input()`      | yt-dlp-wrapper.sh (URL 输入框), wallpaper.sh (handle_group 组名输入), scrcpy.sh (handle_wireless_connect/pair 地址+码输入, handle_lan_scan 配对码输入经 _pair_with_addr)                                                                                                                                                                 |
 | `module_multi_rofi()` | wallpaper.sh (handle_group 组成员多选)                                                                                                                                                                                                                                                               |
 | `module_confirm()`   | quicklinks-mode.sh (_delete_link Alt+3 删除确认) |
@@ -843,6 +870,7 @@ dwm-launcher.sh (快捷键)
     → rofi/scripts/yt-dlp-wrapper.sh (YT-DLP Wrapper，由 module.sh handle_yt_dlp_wrapper 调用)
     → rofi/scripts/steam-workshop.sh (Steam Workshop，由 module.sh handle_steam_workshop 调用)
     → rofi/scripts/qrcode.sh (QR Code，由 module.sh handle_qrcode 调用)
+    → rofi/scripts/media-transform.sh (Media Transform，由 module.sh handle_media_transform 调用)
     → rofi/scripts/wallpaper.sh (壁纸管理，由 module.sh handle_wallpaper 调用)
     → tools/touchpad.sh toggle (触控板开关，由 module.sh handle_touchpad 调用)
     → rofi/scripts/dae.sh | rofi/scripts/sing-box.sh (Proxy 入口，由 module.sh handle_proxy 分派)
@@ -925,6 +953,7 @@ wallpaper.sh → source utils/monitor.sh, utils/notify.sh
 - `~/.config/dwm/vpsbandwidth.json` — 状态栏 VPS 流量额度配置 (0600, 不入库): `provider`(缺省 `dedione`, 对应 `vpsbandwidth_fetch_<provider>`)、`interval`(刷新秒数, 缺省 1800)、各厂商私有对象 (如 `dedione.{product_id,svs,auth_token}`); `auth_token` 为空时自动读 Firefox `cookies.sqlite` 的 `WHMCSlogin_auth_tk`, 令牌过期只需浏览器重新登录一次
 - `~/.config/dwm/theme.json` — `tools/theme.sh` 的外部化主题配置，`"auto"` 含 `enabled`(默认 false)、`sun_rise_offset`(日出延迟分钟数)、`sun_set_offset`(日落延迟分钟数)、`dawn_minutes`/`dusk_minutes`(亮度过渡分钟数，默认 60，0=关闭渐变)、`transition_anchor`(过渡锚点 `after`(默认，事件后窗口) / `center`(对称窗口) / `before`(事件前窗口))，`"cursor"` 含 `theme`/`size`，`"dpi"` 为 Xft.dpi 值，`light`/`dark` 各自含 `colorscheme`(引用 `~/.config/dwm/colorschemes/` 下的颜色方案文件) 与可选 `brightness.<monitor>`(该模式的端点亮度，键为 xrandr 输出名，缺失/非数字/>100 fallback 50)，`qt` 为 Kvantum 主题名 (light `Orchis-solid` / dark `Orchis-solidDark`)
 - 二维码生成器 — 无配置文件，仅环境变量: `QRCODE_DIR`(默认 `~/Pictures/QR`, 生成/打开目录), `QRCODE_ECC`(`L|M|Q|H`, 默认 `M`), `QRCODE_SCALE`(模块像素, 默认 8), `QRCODE_MARGIN`(静区模块数, 默认 4); 输出 `qr-<YYYYmmdd-HHMMSS>-<cksum>.png` (0644, 文件名不含原文)
+- media-transform — 无配置文件，仅环境变量: `MEDIA_TRANSFORM_CLIP_DIR`(剪贴板图片输出目录, 默认 `~/Pictures`) / `MEDIA_TRANSFORM_TOOL`(rofi 包装器调用的 CLI 路径) / `TERMINAL`(Yazi 选择器终端, 默认 `kitty`; `TERM` 仅终端类型不参与启动) / `XCLIP`(rofi 包装器探测剪贴板图片, 默认 `xclip`) / `XOPEN`(rofi 包装器打开转换后图片, 默认 `xdg-open`) / `MAGICK_CMD` `XCLIP_CMD`(CLI 覆盖, 测试用); 输入仅 jpg/jpeg/png/webp 或剪贴板图片/路径; 文件输入另存源目录 `<stem>-<op>.<原扩展名>` (操作后缀 flip-h/flip-v/rot90/rot180/rot270，旋转角度顺时针)，剪贴板图片改存 PNG，碰撞追加 `-2`/`-3`…，永不覆盖源文件；格式转换/压缩/裁剪/视频/批量/覆盖/其他预览方式等为 Out of Scope（rofi 包装器成功后自动 `xdg-open` 打开输出图，CLI 不打开）
 - `~/.local/state/dwm/security-scan/` — 安全扫描状态 (非配置): `state`(`last_run/status/infected/findings/report`)、`latest.log` → 最新报告、`reports/scan-<ts>.log` (保留 8 份)、`lock`; 环境变量覆盖 `SECURITY_SCAN_ROOT`(默认 `$HOME`)、`SECURITY_SCAN_DB_DIR`(默认 `/var/lib/clamav`)、`SECURITY_SCAN_KEEP`(默认 8)、`SECURITY_SCAN_CLAMSCAN`/`_GETCAP`/`_SYSTEMCTL`/`_FIND`; 单元 `systemd/user/dwm-security-scan.{service,timer}` (周日 09:00, `Persistent=true`, `RandomizedDelaySec=30m`, `Nice=19`)
 - `~/.xsettingsd` — `set_gtk_theme()` 维护 `Net/ThemeName`(当前 GTK 主题) + `Net/IconThemeName` + `Gtk/CursorThemeName/Size`(源 `theme.json:cursor`, 与 `Xcursor` 对齐, 缺失时 Firefox 回退到 `settings.ini/gsettings` 的 36), 保留其他 XSETTINGS 键, `pkill -HUP xsettingsd` 触发重载广播。**这是唯一起作用的 xsettingsd 配置**: xsettingsd 查找顺序为 `~/.xsettingsd` → `~/.config/xsettingsd/xsettingsd.conf`, 后者若存在只在前者不可读时静默生效 (历史遗留的 `dump_xsettings` 快照已移走备份)
 - `~/.gtkrc-2.0` — GTK2 持久主题/图标/光标配置, `set_gtk_theme()` 维护; 写入为无空格 `key=value` 形式, 读取侧兼容 lxappearance 的 `key = value`
