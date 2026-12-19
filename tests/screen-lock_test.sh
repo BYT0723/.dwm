@@ -117,6 +117,7 @@ check "C1: 有音频时重置空闲计数" 'grep -qE "^xset s reset$" "$LOG"'
 check "C2: 不再 xset s off (拆计时器是旧 bug)" '! grep -qE "^xset s off" "$LOG"'
 check "C3: 不再切换 DPMS 开关" '! grep -qE -- "-dpms|\+dpms" "$LOG"'
 check "C4: 抑制期间不碰 xautolock" '! grep -qE "^xautolock " "$LOG"'
+check "C5: parec 显式低延迟 + 默认 monitor (避免 ~2s 缓冲耗 CPU)" 'grep -qE "^parec .*--device=@DEFAULT_MONITOR@ --latency-msec=50 .*--format=s16le" "$LOG"'
 
 # ---- D. 解除抑制后从 0 重新计时 (不重新武装超时) ----
 n_reset=$(count '^xset s reset$')

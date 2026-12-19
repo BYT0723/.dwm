@@ -126,7 +126,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 
 | 函数 | 调用者 |
 | ---- | ------ |
-| `update_proxy_status_daemon()` | dwm-status.sh launch_daemon (`update_proxy_status_daemon &`) — 每 2s 原子写 `proxy-state`: dae 进程存在 → `GET $DAE_API/api/v1/runtime` 取 `lifecycle.state` (running/suspended, 读不到写 unknown), 不存在则不写; sing-box 进程存在 → `sing-box=running`。两个都没有时写空文件 (供 tray_state proxy 区分“确认未运行”与“daemon 未启动”)。`DAE_API`/`DAE_API_SECRET` 可覆盖默认 `http://127.0.0.1:9527` |
+| `update_proxy_status_daemon()` | dwm-status.sh launch_daemon (`update_proxy_status_daemon &`) — 每 5s 原子写 `proxy-state`: dae 进程存在 → `GET $DAE_API/api/v1/runtime` 取 `lifecycle.state` (running/suspended, 读不到写 unknown), 不存在则不写; sing-box 进程存在 → `sing-box=running`。两个都没有时写空文件 (供 tray_state proxy 区分“确认未运行”与“daemon 未启动”)。`DAE_API`/`DAE_API_SECRET` 可覆盖默认 `http://127.0.0.1:9527` |
 
 ### dwm-statuscmd.sh
 
@@ -309,7 +309,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `_set_screen_gamma()` | _notifier, _dim_stop — 对每个活动输出 `xrandr --output X --brightness <level>` (gamma 倍率, 不动硬件亮度) |
 | `_dim_stop()` | _notifier 的 HUP/INT/TERM/EXIT trap — 幂等 (`_dim_done` 守卫): kill 驻留 `sleep`, 全部输出还原 `--brightness 1.0` |
 | `_notifier()` | `screen.sh notifier` 子命令 (xss-lock -n 拉起, 独立进程) — 无 xrandr/无活动输出 → 直接返回 0 (绝不影响锁屏); 否则压暗 `dim_gamma`(0.4), `sleep 2147483647 & wait` 驻留 (前台 sleep 会把 trap 推迟到睡醒) |
-| `_has_active_audio()` | _inhibit_poke — parec 采 sink.monitor 150ms → ffmpeg volumedetect, max_volume > -78 dB 视为有声 |
+| `_has_active_audio()` | _inhibit_poke — `parec --device=@DEFAULT_MONITOR@ --latency-msec=50` 采默认 sink monitor 150ms → ffmpeg volumedetect → 单条 awk 取 `max_volume` 并与 -78 dB 比较（`--latency-msec=50` 避开默认 ~2s 缓冲的 5x CPU/阻塞；`tests/screen-lock_test.sh` C5 锁定参数） |
 | `_inhibit_poke()` | daemon 每 `duration`(20s) — 已锁屏则跳过; 有声时 `xset s reset` 把空闲计数压回 0 (抑制不拆计时器, 解除后从 0 重新计时), 状态翻转时按 `SCREEN_DEBUG_NOTIFY` 通知 |
 | `daemon()` | 主流程 (顶层分发 `daemon`; `SCREEN_NO_DAEMON=1` 时跳过以便测试 source) / tests/screen-lock_test.sh — 启动先 `_takeover`; 每轮: xss-lock 存活 → `_ensure_xss_lock` 对账 (补齐被推迟的重新武装), 缺失 → `_screensaver_start`; md5 变化时 `exec /bin/bash "$SELF" daemon` **原地重启 (pid 不变)**, 轮询间隔 `SCREEN_TICK`(默认 20s) 仅供测试缩短 |
 | `_takeover()` | daemon 启动 — 单实例接管: `pgrep -f "$SELF"` 后按 `/proc/<pid>/cmdline` 只认 argv 恰为 `[/bin/bash, <self>]` 的旧 daemon (排除 `screen.sh notifier`), 且只杀**比自己早启动**的 (starttime 相同则比 pid, 避免两个新实例互杀); 保证热重启/双拉后只剩一个实例 |
@@ -839,7 +839,7 @@ DWM 启动
 dwm-status.sh
   → source dwm-status-tools.sh, status-ids.sh
     → source utils/weather.sh, utils/notify.sh
-  → panes() 拼接 ${ST_*_BYTE} + print_* 输出 (只剩文字/图形块)
+  → panes() 直接流式输出 ${ST_*_BYTE} + 直调 print_* (仅 weather 经 $() 判空; 只剩文字/图形块)
     (mail/rss/notify/proxy/screencast/mpd/docker 由 dwm-tray.py 画在 systray;
      顺序/分组/圆角归 dwm config.h 的 bar_left/bar_right; 空 block 只留
      id 字节, 由 dwm 的 bar_blocks 丢弃)
@@ -850,7 +850,7 @@ dwm-status.sh
     │  → GET 产品页 (拿会话 cookie + 新鲜 vtoken) → GET api=json&act=bandwidth
     │  → 校验 > 原子写 /tmp/dwm-status/vps-bandwidth (失败保留旧值 + stale=1)
     │  → 旧 percent 档位 vs 新值档位: 跨 80/90 档时 system-notify 一次 (降档/同档静默)
-    └─ update_proxy_status_daemon (2s)
+    └─ update_proxy_status_daemon (5s)
        → dae: GET /api/v1/runtime → dae=running|suspended|unknown
        → sing-box: pgrep → sing-box=running
        → 原子写 /tmp/dwm-status/proxy-state; tray_state proxy 读缓存 (suspended 黄 / 其余白)
@@ -1030,6 +1030,7 @@ calendar-lunar|󰃚|Lunar Calendar|
 ### 状态栏（dwm-status*）
 
 - **音频服务卡死会拖停整条状态栏, 已加超时兜底**: `print_volume` 调 `amixer get Master`, 本机 ALSA default 是 pipewire-pulse 插件 (`amixer info` → `Card default 'pulse'`)。USB DAC (Fosi DS2) 卡在控制传输 (`dmesg` 的 `err -110`, wireplumber 停在 `usb_start_wait_urb` D 态) 时 pipewire-pulse 不响应, 单次 amixer 要阻塞 ~30s; 而 `launch_refresh` 是串行 `panes(); sleep 1`, 一个慢 block 让状态栏每 ~31s 才刷新一次 (表现为“数据没有更新”, 期间各 daemon 仍在正常写缓存)。现给 amixer 加 `timeout 1` + 空值 guard (无 Master 时不再对空串做 `-eq`)。回归测试 `tests/status-volume-hang_test.sh` (场景 C/D 旧代码 FAIL)
+- **状态栏刷新/守护进程 CPU 热点已优化**: `panes()` 改直调 `print_*` 流式输出（去掉每块 `$()` 子 shell，仅 weather 保留一次判空），`print_date` 用 Bash `printf '%(...)T'` 取代 4 次 `date` fork，`human_speed` 用整数十分位四舍五入取代 3 次 `bc`，`print_mem`/`print_disk`/`print_battery`/`print_volume` 改用纯 Bash 解析（`print_volume` 仍保留 `timeout 1 amixer` 防挂起），`update_traffic_daemon` 直接读 `/proc/net/route` 去掉每秒 awk fork；`update_proxy_status_daemon` 默认轮询 2s→5s（tray 图标更新延迟相应增加，`tests/status-proxy-state_test.sh` 传参 1s 不受影响）。回归测试 `tests/status-panes_test.sh` / `status-empty-cache_test.sh` / `status-volume-hang_test.sh` / `net-speed-highlight_test.sh`
 - **status writer 不再注入 pill 底色 (`^b`)**: `panes()` 原用 `new_pane()` 给每个 pane 组首 block 加 `^b$black^`, 理由是"让 pane 颜色跟随 xrdb 主题"。但 dwm 的 `SchemeStatus` bg = `col_black`, `loadxrdb()` 已用 `strncpy` **原地覆盖**为 xrdb 的 `dwm.col_black` (dwm.c), 且 SIGHUP restart 时 `autostart.sh` 会跑 `dwm-status.sh reboot` 让 writer 重读同一份 xrdb —— 两边同源同值, `^b` 纯属重复写入。现 `new_pane` 已删除, `panes()` 直接拼接 `${ST_*_BYTE}<text>` 且每块独占一行、按语义分组注释 (系统负载/网络/天气/音量/电源时钟; 未读/容器/录屏/代理/mpd 已搬到 systray), 行序与 dwm 绘制顺序无关, 纯为阅读; 空 block 只留 id 字节, 由 dwm 的 `bar_blocks` 丢弃 (无可见文本)。绘制顺序/分组/圆角全由 dwm `config.h` 决定, 注册了但 config 未列的块 (如当前 volume) 直接不绘制。**注意** writer 侧若给空 block 加颜色码 (如 `^c...^`) 会使其"有可见文本"而不被丢弃, 故 `weather` 仍保留 `[ -n ]` 判断。回归测试 `tests/status-panes_test.sh`
 - **热重启会固定重跑一次 interval 任务已修复 (VPS 流量/天气被限流)**: `interval_update_daemon` 原用内存变量 `last_slot` 记调度状态, 新进程从 -1 起算, 于是 dwm 每次 SIGHUP 重启 (`autostart.sh` → `dwm-status.sh reboot` → `reboot_daemon` 重建全部 daemon) 都会立刻再跑一次 `update_vps_bandwidth` (两步 HTTP) / `update_weather`; 频繁切主题/重启 dwm 就成了对厂商 API 的固定多发请求, 会触发限流甚至封控。现把上次执行时间落盘到 `$DWM_STATUS_INTERVAL_DIR/interval-<task>.last` (默认 `/tmp/dwm-status`, 测试可覆盖), 启动时读取并在「距上次不足 interval」时跳过; 时间戳在执行前写入 (执行中重启也不重发), 冷启动 (`/tmp` 已清空)、状态损坏或时间戳在未来 (时钟回退) 均 fail-open 立即执行一次。回归测试 `tests/status-interval-daemon_test.sh` (旧代码 B/C 组 FAIL)
 - `tools/calendar.sh:3` source 路径已修复为 `$(dirname "$0")/../utils/notify.sh`
@@ -1072,7 +1073,7 @@ calendar-lunar|󰃚|Lunar Calendar|
 ### 锁屏 / 空闲（lock.sh, screen.sh）
 
 - `tools/screen.sh:16` LOCKER 路径已改为 `$(dirname "$0")/lock.sh lock`，不再依赖 `$TOOLS_DIR`
-- `tools/screen.sh` 的 `_has_active_audio()` 现改为**录默认输出判响度**（原 pw-dump 按 media.role/tlength 过滤流的方案已丢弃，总会遗漏播放流致误锁屏；`EXCLUDE_APPS`/`SCREEN_AUDIO_MODE`/`_jq_exclude_apps()`/pw-dump 双后端均已删除）：`parec --device "$(pactl get-default-sink).monitor"` 定长采 150ms (head -c 截断触发 SIGPIPE) → ffmpeg volumedetect → max_volume 超阈值即认为有活动音频。注意 **raw `pw-record` 解析不到本机 `*.monitor` 节点会静默回落到默认麦克风（录到输入而非输出），必须用走 pulse 层的 `parec`**；且 sink monitor 采的是 sink 音量衰减后的信号（本机 Fosi 30% 音量衰减约 25dB+），阈值取 -78 dB（真静音底约 -91 dB，静音时返回 none）
+- `tools/screen.sh` 的 `_has_active_audio()` 现改为**录默认输出判响度**（原 pw-dump 按 media.role/tlength 过滤流的方案已丢弃，总会遗漏播放流致误锁屏；`EXCLUDE_APPS`/`SCREEN_AUDIO_MODE`/`_jq_exclude_apps()`/pw-dump 双后端均已删除）：`parec --device=@DEFAULT_MONITOR@ --latency-msec=50` 定长采 150ms (head -c 截断触发 SIGPIPE) → ffmpeg volumedetect → 单条 awk 判 `max_volume > -78 dB`。**必须带 `--latency-msec=50`**: 默认 parec 缓冲约 2s, 每次探测阻塞 ~2.4s 且 CPU ~0.45s; 改后 ~0.23s 墙钟/0.18s CPU, 阈值/时长语义不变。注意 **raw `pw-record` 解析不到本机 `*.monitor` 节点会静默回落到默认麦克风（录到输入而非输出），必须用走 pulse 层的 `parec`**；且 sink monitor 采的是 sink 音量衰减后的信号（本机 Fosi 30% 音量衰减约 25dB+），阈值取 -78 dB（真静音底约 -91 dB，静音时返回 none）。回归测试 `tests/screen-lock_test.sh`（C5 锁定 parec 参数）
 - **锁屏进程被 SIGTERM 时不还原已修复**: `lock()` 原来是 `_lock_before; _lock; wait; _lock_after`, 被 `loginctl unlock-session` 或外部 kill 掐掉时 `wait` 之后的还原不会执行 → sink 一直静音、`xwallpaperd` 停在 SIGSTOP (壁纸冻结)、DPMS 停在 30/30/30。现 `_lock_before` 后挂 `trap '_lock_after' TERM INT HUP`, 用 `lock_restored` 守卫保证幂等 (trap + 正常路径各调一次也只还原一遍, 不会重复 toggle mpd)。回归测试 `tests/lock-mute_test.sh` 场景 F (旧代码 F2/F3/F4/F5 FAIL)
 - **锁屏后仍出声的第二个根因 (`wait` 被 i3lock fork 骗过)**: `lock()` 用 `_lock_before; _lock; wait; _lock_after` 表达"解锁后还原", 但 i3lock 默认 **fork** (父进程立即退出), 后台任务对应的进程瞬间结束 → `wait` 立即返回 → `_lock_after` 在**锁屏仍在进行时**就跑完: sink 静音被还原、DPMS 归零、mpd 恢复, 于是锁着屏照样出声。旧代码能工作纯粹是因为 `_screen_lock_loop` 轮询 `pgrep -x i3lock` 顺带把脚本拖到解锁; 该循环删除后回归暴露。修复: i3lock 加 `-n` (nofork), `wait` 才真正等到解锁 (副作用也符合 xss-lock "locker 不得 fork" 的要求)。实测: 锁屏 3s 后 4 个 sink 全 muted、DPMS 30/30/30、mpd paused; 解锁后恢复。回归测试 `tests/lock-mute_test.sh` 场景 E (模拟 i3lock fork, 旧代码 E1/E2/E3 FAIL)
 - **锁屏后仍有声音已修复 (静音打错声卡)**: `_lock_before` 原用 `amixer set Master off`, 而 `amixer` 只作用于 ALSA 默认控制卡 (本机卡 3 内屏); 实际出声的 sink 由 module.sh 切换, 可能是 Fosi USB DAC (卡 1, **只有 PCM 控制, 没有 Master**)、HDMI (卡 2) 或 `easyeffects_sink` (虚拟) → 静音命令打空, 锁屏后照常出声。现改为 pulse 层逐 sink 静音 (`pactl list short sinks` + `pactl set-sink-mute <sink> 1`), 覆盖虚拟 sink 与任意硬件 sink; 记录 `muted_sinks` 只还原本次改过的。同时把 `mpd_status`/`volume_status` 快照从**脚本加载时**挪进 `_lock_before` —— powermenu 是先 source 再等用户点菜单, 顶层取值会拿到几分钟前的状态 (期间开始的播放暂停/静音不了)。回归测试 `tests/lock-mute_test.sh`
@@ -1134,7 +1135,7 @@ calendar-lunar|󰃚|Lunar Calendar|
 - **pin 忽略健康检查**: 固定到已失效节点不会自动切回 (API 语义与 selector 相同), 菜单 `Auto` 行 (`DELETE .../selection?network=both`) 用于清除 pin; 当前 API 的 `can_override` 与 `source=override` 共同决定是否显示该行。
 - **CLI `dae reload/suspend` 需要 root** (实测直接弹 sudo); 菜单的 Suspend/Resume 走 `POST /operations/*` + `GET /operations/{id}` 轮询, 无需 sudo。API 操作是异步 202, 失败原因取 `.error.message`。
 - **主菜单组行不显示当前节点**: 只留 `组名 / policy / 延迟`; 节点多时 `成员 / 成员` 会把行拉长且长度不可控, 当前选中节点改在进入组后的成员子菜单看 (`✓`/`~`)。回归测试 `tests/dae_test.sh` A3b。
-- **dae suspend 后进程仍在, print_proxy 不能只看 pgrep**: `dae suspend` 进入 no-load (不再代理) 但 daemon 进程与 API 都在, 旧 `print_proxy` 只 `pgrep -x dae` 仍显示白色, 无法区分。现 `update_proxy_status_daemon` 每 2s 原子写 `/tmp/dwm-status/proxy-state` (`dae=running|suspended|unknown`, `sing-box=running`): dae 状态取 `GET /api/v1/runtime` 的 `lifecycle.state` (读不到写 `unknown`), sing-box 只按进程存续 (无挂起状态)。`print_proxy` 只读缓存: dae suspended 黄; 否则 dae running/unknown 或 sing-box running 白; 缓存存在但两行都没有 → 不显示; 文件不存在才回退旧 pgrep 行为。`panes()` **不联网**。`DAE_API`/`DAE_API_SECRET` 可覆盖 API 地址与 token。回归测试 `tests/status-proxy-state_test.sh` (A/B/C/D 组)
+- **dae suspend 后进程仍在, print_proxy 不能只看 pgrep**: `dae suspend` 进入 no-load (不再代理) 但 daemon 进程与 API 都在, 旧 `print_proxy` 只 `pgrep -x dae` 仍显示白色, 无法区分。现 `update_proxy_status_daemon` 每 5s 原子写 `/tmp/dwm-status/proxy-state` (`dae=running|suspended|unknown`, `sing-box=running`): dae 状态取 `GET /api/v1/runtime` 的 `lifecycle.state` (读不到写 `unknown`), sing-box 只按进程存续 (无挂起状态)。`print_proxy` 只读缓存: dae suspended 黄; 否则 dae running/unknown 或 sing-box running 白; 缓存存在但两行都没有 → 不显示; 文件不存在才回退旧 pgrep 行为。`panes()` **不联网**。`DAE_API`/`DAE_API_SECRET` 可覆盖 API 地址与 token。回归测试 `tests/status-proxy-state_test.sh` (A/B/C/D 组)
 - **ST_PROXY 左右键都按在跑的 daemon 分派**: `_proxy_daemon` (`pgrep -x`, dae 优先, 同 module.sh) 是托盘图标、左键、右键三者的唯一依据。左键 `_proxy_left_click`: dae → `rofi/scripts/dae.sh`, sing-box → `rofi/scripts/sing-box.sh`, 都不在 → 通知。右键 `_proxy_right_click`: **dae 在跑 → `_dae_runtime_status` 通知 `/api/v1/runtime` 指标** (state/uptime/connections/rate/total/cpu); sing-box 在跑 → 打开 Clash UI; 都不在 → 通知 not running。左键曾硬编码 `(pgrep -x dae && dae.sh)`, 只用 sing-box 时点击完全空操作 (图标却已换成 sing-box) —— 现由函数分派。托盘右键菜单同样按 daemon 切: dae 用 `Proxy menu`/`Runtime status`, sing-box 用 `proxy:sing-box` 变体 `Node selection`/`Web UI` (`tray_state_proxy` 填 `_tm`; 菜单文案必须与 `_proxy_right_click` 的行为一致)。`print_proxy` 读 `proxy-state` 缓存区分 running/suspended (见上条)。回归测试 `tests/dae_test.sh` + `tests/statuscmd-proxy-status_test.sh` (A/B/C/D/E/F) + `tests/dwm-tray_test.sh` C3c/C5c/C8b/I9/I10。
 
 ### Steam Workshop

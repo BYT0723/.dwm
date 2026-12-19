@@ -121,10 +121,16 @@ update_cpu_daemon() {
 
 update_traffic_daemon() {
     local interval=${1:-1}
-    local iface last_iface iftype ipv4 prev_rx prev_tx now_rx now_tx
+    local iface route_if route_dest route_rest last_iface iftype ipv4 prev_rx prev_tx now_rx now_tx
 
     while true; do
-        read iface < <(awk '$2=="00000000"{print $1; exit}' /proc/net/route)
+        iface=""
+        while read -r route_if route_dest route_rest; do
+            if [[ $route_dest == 00000000 ]]; then
+                iface=$route_if
+                break
+            fi
+        done </proc/net/route
 
         if [[ -z $iface || ! -e /sys/class/net/$iface/statistics/rx_bytes ]]; then
             sleep "$interval"
@@ -315,10 +321,10 @@ update_docker_daemon() {
 }
 
 # 代理运行态: dae 支持 suspend (进程在但不代理), sing-box 只有进程存续。
-# dae 状态源为 native API lifecycle.state; 2s 轮询写 proxy-state (key=value),
+# dae 状态源为 native API lifecycle.state; 5s 轮询写 proxy-state (key=value),
 # panes() 只读缓存, 不做网络请求。API 不可达但进程存在时写 unknown (旧图标行为)。
 update_proxy_status_daemon() {
-    local interval=${1:-2}
+    local interval=${1:-5}
     local api=${DAE_API:-http://127.0.0.1:9527}
     local secret=${DAE_API_SECRET:-}
     local state tmp="$proxy_state_path.tmp"

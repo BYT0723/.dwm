@@ -14,12 +14,19 @@ STACKED_SPLIT="^s^"
 
 print_date() {
     timeIcons=('' '' '' '' '' '' '' '' '' '' '' '')
-    local hour=$(date '+%l')
+    local now md wd hour hm rest
+    printf -v now '%(%m/%d|%a|%l|%R)T' -1
+    md=${now%%|*}
+    rest=${now#*|}
+    wd=${rest%%|*}
+    rest=${rest#*|}
+    hour=${rest%%|*}
+    hm=${rest#*|}
 
     if [ -f "$HOME/.local/state/dwm/status/date-collapse" ]; then
-        printf "%s$STACKED_SPLIT%s" "$(date '+%m/%d (%a)')" " ${timeIcons[$((hour % 12))]} $(date '+%R')"
+        printf '%s (%s)%s %s %s' "$md" "$wd" "$STACKED_SPLIT" "${timeIcons[$((hour % 12))]}" "$hm"
     else
-        printf "%s %s" "$(date '+%m/%d(%a)')" "${timeIcons[$((hour % 12))]} $(date '+%R')"
+        printf '%s(%s) %s %s' "$md" "$wd" "${timeIcons[$((hour % 12))]}" "$hm"
     fi
 }
 
@@ -75,14 +82,20 @@ bar_gauge() {
 }
 
 print_battery() {
-    [ -z "$(command -v acpi)" ] && {
+    command -v acpi >/dev/null 2>&1 || {
         system-notify critical "Tool Not Found" "please install acpi"
         return
     }
 
-    local status percent fg
-    IFS='|' read -r status percent < <(acpi -b | awk -F': |, |%' 'NR==1 {print $2 "|" $3}')
-    [ -z "$percent" ] && return
+    local line rest status percent fg
+    line=$(acpi -b)
+    line=${line%%$'\n'*}
+    [[ $line == *": "* ]] || return
+    rest=${line#*": "}
+    status=${rest%%,*}
+    rest=${rest#*", "}
+    percent=${rest%%%*}
+    [[ $percent =~ ^[0-9]+$ ]] || return
 
     if [[ "$status" == "Discharging" ]]; then
         ((percent >= 20)) && fg="$white" || fg="$red"
@@ -94,18 +107,26 @@ print_battery() {
 }
 
 print_volume() {
-    [ -z "$(command -v amixer)" ] && system-notify critical "Tool Not Found" "please install alsa-utils" && return
+    command -v amixer >/dev/null 2>&1 || {
+        system-notify critical "Tool Not Found" "please install alsa-utils"
+        return
+    }
 
     # amixer 走 ALSA default (本机是 pipewire-pulse 插件). 音频服务卡住时单次
     # 调用会阻塞 ~30s, 而 refresh 是串行循环, 一个慢 block 就会冻结整条状态栏.
-    read volume status < <(timeout 1 amixer get Master 2>/dev/null | awk -F'[][]' 'END{gsub(/%/,"",$2); print $2, $4}')
-
+    local out volume="" status="" fg icon
+    out=$(timeout 1 amixer get Master 2>/dev/null)
+    while [[ $out =~ \[([0-9]+)%\][[:space:]]+\[(on|off)\] ]]; do
+        volume=${BASH_REMATCH[1]}
+        status=${BASH_REMATCH[2]}
+        out=${out#*"${BASH_REMATCH[0]}"}
+    done
     [ -n "$volume" ] || return
 
     if [ "$status" == "off" ]; then
         fg="$red"
         icon=${icons[volume_mute]}
-    elif [ "$volume" -eq 0 ]; then
+    elif ((volume == 0)); then
         fg="$yellow"
         icon=${icons[volume_off]}
     else
@@ -145,31 +166,39 @@ print_wifi() {
 
 # Disk free space size
 print_disk() {
-    local mountpoint=$1
-    read avail usage < <(df -h "${mountpoint}" | awk 'NR==2 {gsub(/%/,"",$5);print $4" "$5}')
-    local fg="$white"
+    local mountpoint=$1 out avail usage fg="$white"
 
-    [ "$usage" -gt 90 ] && fg="$yellow"
-    # output
+    out=$(df -h "$mountpoint" 2>/dev/null)
+    [[ $out =~ $'\n'[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+([^[:space:]]+)[[:space:]]+([0-9]+)% ]] || return
+    avail=${BASH_REMATCH[1]}
+    usage=${BASH_REMATCH[2]}
+
+    ((usage > 90)) && fg="$yellow"
     printf "^c$fg^${icons[disk]}  $avail"
 }
 
 # Memory usage
 print_mem() {
-    read mem_usage mem_used < <(
-        awk '
-        /MemTotal:/     {total=$2}
-        /MemAvailable:/ {avail=$2}
-        END {
-            used = total - avail
-            usage = 100 * used / total
-            printf "%d %f", usage, used/1024/1024
-        }' /proc/meminfo
-    )
-    fg="$white"
+    local key val total="" avail="" used usage tenths rem half fg
+    while read -r key val _; do
+        case "$key" in
+        MemTotal:) total=$val ;;
+        MemAvailable:) avail=$val ;;
+        esac
+        [[ -n $total && -n $avail ]] && break
+    done </proc/meminfo
+    [[ -n $total && -n $avail ]] || return
 
-    [ "$mem_usage" -gt 90 ] && fg="$yellow"
-    printf "^c$fg^${icons[memory]} %4.1fG" $mem_used
+    used=$((total - avail))
+    usage=$((100 * used / total))
+    fg="$white"
+    ((usage > 90)) && fg="$yellow"
+
+    tenths=$((used * 10 / 1048576))
+    rem=$((used * 10 % 1048576))
+    half=524288
+    if ((rem > half || (rem == half && (tenths & 1)))); then ((tenths++)); fi
+    printf "^c$fg^${icons[memory]} %4sG" "$((tenths / 10)).$((tenths % 10))"
 }
 
 cpu_temperature_filepath=""
@@ -234,13 +263,22 @@ human_speed() {
     [[ $bytes =~ ^[0-9]+$ ]] || bytes=0
     if ((bytes < 1024)); then
         printf "%5dB/s" "$bytes"
-    elif ((bytes < 1048576)); then
-        printf "%5.1fK/s" "$(bc -l <<<"$bytes/1024")"
-    elif ((bytes < 1073741824)); then
-        printf "%5.1fM/s" "$(bc -l <<<"$bytes/1048576")"
-    else
-        printf "%5.1fG/s" "$(bc -l <<<"$bytes/1073741824")"
+        return
     fi
+
+    local div unit tenths rem half
+    if ((bytes < 1048576)); then
+        div=1024 unit=K
+    elif ((bytes < 1073741824)); then
+        div=1048576 unit=M
+    else
+        div=1073741824 unit=G
+    fi
+    tenths=$((bytes * 10 / div))
+    rem=$((bytes * 10 % div))
+    half=$((div / 2))
+    if ((rem > half || (rem == half && (tenths & 1)))); then ((tenths++)); fi
+    printf '%5s%s/s' "$((tenths / 10)).$((tenths % 10))" "$unit"
 }
 
 # Network traffic

@@ -18,31 +18,39 @@ source "$(dirname "$0")/status-ids.sh" # ST_* block ids, derived from status-ids
 # mail / rss / notify / proxy / screencast / mpd / docker 已搬到 XEMBED systray
 # (见 dwm-tray.py), 这里有意不再输出它们的 id; dwm config 里对应条目空着不画.
 panes() {
-    local panes
-
+    # 直接流式输出各 block, 不再为每个 print_* 开命令替换子 shell
     # system load: cpu / memory / root disk usage
-    panes+="${ST_CPU_BYTE}$(print_cpu)"
-    panes+="${ST_MEM_BYTE}$(print_mem)"
-    panes+="${ST_DISK_BYTE}$(print_disk /)"
+    printf '%b' "${ST_CPU_BYTE}"
+    print_cpu
+    printf '%b' "${ST_MEM_BYTE}"
+    print_mem
+    printf '%b' "${ST_DISK_BYTE}"
+    print_disk /
 
     # network throughput (tx / rx)
-    panes+="${ST_NET_BYTE}^c$white^$(print_speed)"
+    printf '%b' "${ST_NET_BYTE}^c$white^"
+    print_speed
 
     # VPS traffic quota, daemon-cached (no network in panes)
-    panes+="${ST_VPSBANDWIDTH_BYTE}$(print_vps_bandwidth)"
+    printf '%b' "${ST_VPSBANDWIDTH_BYTE}"
+    print_vps_bandwidth
 
     # current conditions, only when a reading is cached
-    local weather_str=$(print_weather)
-    [ -n "$weather_str" ] && panes+="${ST_WEATHER_BYTE}^c$blue^$weather_str"
+    local weather_str
+    weather_str=$(print_weather)
+    [ -n "$weather_str" ] && printf '%b' "${ST_WEATHER_BYTE}^c$blue^$weather_str"
 
     # audio: output volume (mpd 已搬到 systray, 见 dwm-tray.py)
-    panes+="${ST_VOLUME_BYTE}$(print_volume)"
+    printf '%b' "${ST_VOLUME_BYTE}"
+    print_volume
 
     # power and clock
-    panes+="${ST_BATTERY_BYTE}$(print_battery)"
-    panes+="${ST_DATE_BYTE}^c$cyan^$(print_date)"
+    printf '%b' "${ST_BATTERY_BYTE}"
+    print_battery
+    printf '%b' "${ST_DATE_BYTE}^c$cyan^"
+    print_date
 
-    printf "%b\n" "$panes"
+    printf '\n'
 }
 
 launch_daemon() {
