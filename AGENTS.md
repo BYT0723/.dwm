@@ -24,7 +24,7 @@ dwm-status.sh ──sources──► dwm-status-tools.sh ──sources──► 
                                                            ──requires─► curl, jq (update_proxy_status_daemon: dae lifecycle + sing-box process)
 dwm-statuscmd.sh ──sources──► utils/notify.sh, utils/vpsbandwidth.sh; ──requires──► curl, jq (ST_PROXY 右键读 dae runtime); ──calls──► xdg-open (sing-box Clash UI), rofi/scripts/{dae,sing-box}.sh (ST_PROXY 左键按在跑的 daemon 分派)
 dwm-tray.py ──requires──► python3-gi (Gio/GLib/GLibUnix/Gtk/Gdk/GdkPixbuf/Pango/PangoCairo/Rsvg + cairo), snixembed (SNI → XEmbed 桥, 已在跑), session D-Bus, 当前 icon-theme 的通用名图标 (Gtk.IconTheme) + `assets/docker-symbolic.svg` · `assets/dae.svg` · `assets/sing-box.svg`; ──exports──► 7× org.kde.StatusNotifierItem (每个一条独立 D-Bus 连接, Id=dwm-tray-<key>, 图标走 IconPixmap 不落文件); ──calls──► dwm-statuscmd.sh <ST_ID> <码>
-autostart.sh ──sources──► utils/launch.sh; ──launch check──► dwm-tray.py (systray 图标)
+autostart.sh ──sources──► utils/launch.sh; ──launch check──► dwm-tray.py (systray 图标); ──theme-reload marker──► /tmp/dwm-status/theme-reload (新鲜则只跑 dwm-status.sh reboot 后退出, 见 signal_dwm_theme_reload)
 tools/theme.sh ──sources──► utils/notify.sh, utils/launch.sh, tools/monitor-brightness.sh
                 ──requires─► xsettingsd, dconf (gsettings), curl (GTK/portal 双通道广播 / auto 日出日落)
                 ──calls──► tools/wallpaper.sh --theme <mode> (后台, 主题翻转跟随换壁纸)
@@ -583,6 +583,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | 函数                      | 调用者                                                                                                                                           |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `_do_theme_change()`      | tools/theme.sh (apply / auto_daemon; 第二参 `nobright` 跳过一次性端点亮度) — daemon 翻转只切配色，亮度由每轮插值统一负责；手动 apply 保留端点亮度 (apply 后 auto 关闭)；末尾调 restart_snixembed (与 set_fcitx5_theme 同级) |
+| `signal_dwm_theme_reload()` | auto_daemon / apply (tools/theme.sh), rofi/scripts/theme.sh `handle_conf` — 先 touch `${THEME_RELOAD_MARKER:-/tmp/dwm-status/theme-reload}` 再 `pkill -SIGHUP -x dwm`; autostart.sh 消费新鲜 marker 后只重载状态栏, 跳过整套 autostart, 写失败退化为完整 autostart |
 | `restart_snixembed()`     | _do_theme_change (切主题时若 PATH 有 snixembed 则 `launch restart snixembed`, 让它用新前景色重绘 symbolic 图标; 其余托盘程序 (nm-applet/pasystray/udiskie) 图标色来自 icon 主题, 由 set_gtk_theme 广播 `Net/IconThemeName` 后 GTK 即时重载, 无需重启) |
 | `set_monitor_brightness()`| tools/theme.sh (_do_theme_change 非 nobright 路径, **同步**执行 — 后台化会让慢 job 用旧主题亮度覆盖新主题, 见下) — 逐 active monitor 读配置 `brightness.<monitor>` (per-monitor 独立), 缺失/非数字/>100 fallback 50, 经 set_brightness 分发 (eDP → brightnessctl, 其他 → ddcutil setvcp) |
 | `_brightness_curve()`     | _brightness_at (插值曲线单点封装，milliscale cubic warp 两头快中间慢，起止约 2 倍速、中段约 0.5 倍速；太阳高度方案以后只换它) |
@@ -603,7 +604,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `get_auto_config()`       | tools/theme.sh (auto_daemon, auto on/off, apply)                                                                                                 |
 | `get_cursor_config()`     | set_dwm_theme, set_gtk_theme (光标 theme/size 按 mode 覆盖: `.<mode>.cursor.<key>` 优先, 缺失回退全局 `.cursor.<key>`; 回归 `tests/theme-cursor_test.sh`) |
 | `get_sun_times()`         | tools/theme.sh (auto_daemon), rofi/scripts/theme.sh (get_sun_message → MODULE_MESG 日出日落显示; 内置 `~/.local/state/dwm/cache/sun-times` 缓存) |
-| `auto_daemon()`           | tools/theme.sh (auto 守护进程循环)                                                                                                               |
+| `auto_daemon()`           | tools/theme.sh (auto 守护进程循环; sun-times 缓存缺失/过期时 get_sun_times 触发后台拉取后每 0.5s 本地轮询≤15 次 (~7.5s), 未就绪再 sleep 30; 不再固定睡 30s) |
 
 ### tools/monitor-brightness.sh
 
@@ -625,6 +626,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `handle_monitor_brightness()` | theme.sh (注册表 → 循环连续调节多显示器: yad 滑块经 FIFO+后台 pid 实时预览, OK 保存 theme.json / 取消恢复, 调完回到 monitor 选择处 ESC 退出; 亮度读写复用 monitor-brightness.sh 的 read_brightness/set_brightness; eDP 逐值即时, DDC 走 `read -t 0.03` drain 丢弃积压只应用最新值) |
 | `handle_dawn()` / `handle_dusk()` | theme.sh (注册表 → `_handle_offset unsigned` 改 `auto.dawn/dusk_minutes`，非负整数，改后重启 auto daemon) |
 | `handle_anchor()`           | theme.sh (注册表 → select 直选 `auto.transition_anchor` (after/center/before)，改后重启 auto daemon) |
+| `handle_conf()`             | theme.sh (编辑 theme.json; 按变化切换 auto daemon/重载主题, 经 `signal_dwm_theme_reload` 写 marker 后 SIGHUP dwm) |
 | `get_sun_message()`         | theme.sh (调 `get_sun_times` → 格式化 MODULE_MESG; 网络失败则 fallback 为无时间后缀) |
 
 ### tools/yt-dlp.sh
@@ -915,13 +917,18 @@ dwm-launcher.sh (快捷键)
 ```
 tools/theme.sh auto (守护进程)
   → get_sun_times() (ipinfo.io/loc + open-meteo daily=sunrise,sunset)
+    └─ 缓存缺失/过期: 触发后台 fetch 后每 0.5s 本地轮询≤15 次 (~7.5s, 覆盖 curl 2+5s),
+       未就绪再 sleep 30 退避; 避免首次/跨日/唤醒后固定白等 30s
   → get_current_theme() (xrdb -query dwm.col_theme)
   → 日出/日落触发:
       → _do_theme_change("light"|"dark", nobright) (只切配色)
       → restart_snixembed() 经 launch restart 重启 snixembed (图标按新前景色重绘)
       → wallpaper.sh --theme <mode> 前台同步跟随换壁纸 (SIGHUP 前落盘, 失败不影响切换)
-      → system-notify low
-      → pkill -SIGHUP dwm → dwm restart → loadxrdb 重载配色
+      → tool-notify low
+      → signal_dwm_theme_reload(): touch /tmp/dwm-status/theme-reload → pkill -SIGHUP -x dwm
+        → dwm restart → loadxrdb 重载配色
+        → autostart.sh 见新鲜 marker: 删除 marker, 只跑 dwm-status.sh reboot 后退出
+          (跳过 autorandr/壁纸轮换/托盘与守护进程重启; marker 过期则清理并走完整 autostart)
   → 每轮 (60s): apply_transition_brightness() 按 `auto.dawn/dusk_minutes` +
     `auto.transition_anchor` (after 默认 / center / before) 对各 monitor 线性插值设亮度
     (配色二值翻转，亮度渐变；锁屏期间两者都跳过)
@@ -1086,7 +1093,8 @@ calendar-lunar|󰃚|Lunar Calendar|
 - `tools/theme.sh auto_daemon` 挂起/锁屏问题已修复：原实现 `sleep $((next_switch - now))` 一次性睡到切换点，但 sleep 计时在挂起(休眠)期间暂停、唤醒后剩余秒数继续走 → 跨挂起的主题切换延迟数小时（例：23:00 睡 8h 到次日 7:00 切换点，挂起 9h 后 8:00 唤醒，sleep 还剩 8h，到 16:00 才重算）。现改为 60s 内轮询（`remain>60` 时 sleep 60，否则精确睡到点），每次醒来重算 desired，挂起唤醒后最多 60s 纠正。锁屏（i3lock）期间仍阻塞不切（避免与 dwm SIGHUP 重启竞态），解锁后下一轮立即重算切换。回归测试 `tests/theme_test.sh`（mock date/sleep/pgrep + 文件驱动时间推进，后台 daemon 无法感知环境变量变更，须用文件 mock 时间/锁屏状态）
 - `tests/theme_test.sh` 必须 mock `xrandr/brightnessctl/ddcutil`：daemon 每轮调 `apply_transition_brightness` → 真 `xrandr --listactivemonitors` 在无显示环境可能枚举出幽灵 monitor（如 `DisplayPort-0`），进而 `read_brightness` 走 `ddcutil detect` 长时间 hang 住导致用例全挂；mock 后 loop 零 monitor 直接 no-op。另须 `export THEME_LOCK` 指向临时路径：flock 单实例守卫下测试 daemon 会与用户 live daemon 争锁秒退，全挂；回归测试 `tests/theme-brightness_test.sh`（纯函数单测 + mock xrandr/读写函数的 `apply_transition_brightness` 集成）
 - `tests/theme_test.sh` 场景边界（B/C）必须先停旧 daemon、布好状态、清 log 后再起新实例：mock sleep 瞬时返回使 daemon 热循环，旧实例的在途迭代（持旧缓存/旧状态）会在清 log 后落盘 `theme_change`，误杀"…不切换"断言（负载高时必现；生产代码按读到的有效数据切换是正确的，属测试同步问题）。已修：`stop_daemon`/`start_daemon` 包场景 setup
-- **theme auto daemon 死锁致整早未切 light 已修复 (三处)**: ① 长 sleep 继承 flock 锁 (FD 9)：开机 daemon 缓存缺失进 `sleep 1800`，期间 `auto off` 的 `pkill -f 'theme\.sh auto$'` 只杀父进程，孤儿 sleep 被 init 接管继续占锁 → 后续 daemon `_auto_lock` 永远失败秒退、主题永不切换。现 auto_daemon 内所有 `sleep` 及 `get_sun_times` 后台拉取子 shell 均 `9>&-` 关闭锁 FD。② 缓存缺失睡 1800：后台异步拉取几秒即写好缓存，daemon 却睡半小时才重算 → 改为 `sleep 30` 短轮询（`.fetching` 1 分钟锁防刷）。③ 拉取失败沿用上轮残留时间：`read sunrise...` 只在 `if times=$(...)` 成功分支执行，失败时循环外 `local` 变量保留旧值 → `[ -n ... ]` 照过、短重试成死代码（跨零点缓存过期后还会拿昨天日出时间 tight-loop 空转烧 CPU）→ 失败分支显式清空。回归测试场景 C（删缓存 → 断言 `sleep 30` 且无 `sleep 1800` → 手写缓存恢复切换）+ auto_daemon 内 sleep 全带 `9>&-` 静态守卫；另修 `auto on` 分支顶层 `local pid`（非函数内，每次报错，改 `pid=""`）
+- **theme auto daemon 死锁致整早未切 light 已修复 (三处)**: ① 长 sleep 继承 flock 锁 (FD 9)：开机 daemon 缓存缺失进 `sleep 1800`，期间 `auto off` 的 `pkill -f 'theme\.sh auto$'` 只杀父进程，孤儿 sleep 被 init 接管继续占锁 → 后续 daemon `_auto_lock` 永远失败秒退、主题永不切换。现 auto_daemon 内所有 `sleep` 及 `get_sun_times` 后台拉取子 shell 均 `9>&-` 关闭锁 FD。② 缓存缺失睡 1800：后台异步拉取几秒即写好缓存，daemon 却睡半小时才重算 → 改为 `sleep 30` 短轮询（`.fetching` 1 分钟锁防刷；后续再优化为 0.5s 本地轮询见下条）。③ 拉取失败沿用上轮残留时间：`read sunrise...` 只在 `if times=$(...)` 成功分支执行，失败时循环外 `local` 变量保留旧值 → `[ -n ... ]` 照过、短重试成死代码（跨零点缓存过期后还会拿昨天日出时间 tight-loop 空转烧 CPU）→ 失败分支显式清空。回归测试场景 C（删缓存 → 断言 `sleep 30` 且无 `sleep 1800` → 手写缓存恢复切换）+ auto_daemon 内 sleep 全带 `9>&-` 静态守卫；另修 `auto on` 分支顶层 `local pid`（非函数内，每次报错，改 `pid=""`）
+- **自动主题切换响应加速 (A+C)**: ① 主题触发的 dwm SIGHUP 现在先由 `signal_dwm_theme_reload` touch marker `${THEME_RELOAD_MARKER:-/tmp/dwm-status/theme-reload}` 再 `pkill -SIGHUP -x dwm`; `autostart.sh` 检测 1 分钟内的新鲜 marker 后删除并只跑 `dwm-status.sh reboot` 即退出, 跳过 `autorandr --change`/`wallpaper.sh -r`/全部 `launch restart` (dwm-tray/nm-applet/fcitx5/screen/theme-auto 等) 与键盘设置, 避免每次切主题重复重启及闪烁; marker 超过 1 分钟视为残留, 清理后走完整 autostart; marker 写失败退化为完整 autostart。回归测试 `tests/theme-autofix_test.sh` K1/K2/J1/J2 + `tests/autostart_test.sh` F1-F5。② auto_daemon 在 sun-times 缓存缺失/过期时, `get_sun_times` 触发后台 fetch 后每 0.5s 本地轮询最多 15 次 (~7.5s, 覆盖 curl 2s+5s 上限), 缓存落盘立即继续计算, 未就绪才 `sleep 30` 退避, 消除首次开启/跨日/唤醒后固定 30s 盲等。回归测试 `tests/theme_test.sh` C1/C2。未做 B (并行化 `_do_theme_change`), 待并发风险测试后再评估
 - **auto_daemon 脏数据防护已加固**: ① sun-times 读后数字校验 (非数字曾坍缩 epoch 0 → remain 恒负无 sleep 热循环 + desired 恒 dark → SIGHUP 风暴，现 sleep 30 跳过)。② fetch 落盘前校验 (坐标正则 + 三时间非空 + date 成功 + epoch 数字 + `ss>sr、sr2>ss` 时序；`date -d ""` 会静默返回当前时间，脏响应直接丢弃、不写缓存、不删 throttle 锁)。③ offset `^-?[0-9]+$` 校验 (非法→0；旧 `$((...))` 对 "abc" 静默 0、对 "08" 直接报错)。④ `auto.enabled` 三态：false/未知非空→退出，空 (瞬时不可读/缺 key)→sleep 10 重试不退出 (编辑器非原子写曾永久杀死 daemon)。⑤ i3lock 等待 loop 内重查 enabled (锁屏期间 auto off 生效，不补 stale 翻转)。⑥ SIGHUP 前校验 `current-theme == desired` (`_do_theme_change ""` early-return 时不重启)。回归测试 `tests/theme-autofix_test.sh` (D 脏缓存 / E enabled 缺失自愈 / F 脏 API / H 锁被占不 spawn；旧代码下 D1/D4/E1-3/F1-2/H2 均 FAIL)
 - **auto_daemon 窗口外翻转不补亮度已修复**: `nobright` 翻转假设"亮度由插值负责"，但插值只在窗口内写——夜间启动 daemon / 挂起跨过窗口 / 锁屏延迟翻转等一切窗口外翻转，之后永久无人写亮度 (实测：dark 配 light 亮度整晚)。现翻转时复用 `_should_apply_at` 分流：窗口内 `nobright` (防闪端点)，窗口外带端点一次性写入。回归 `tests/theme-autofix_test.sh` I1 (窗口外带端点，旧代码 FAIL) / I2 (窗口内保持 nobright 防过度修正)
 - **后台任务 flock FD 继承已全覆盖**: `_auto_lock` 注释的 `9>&-` 不变量此前只守了 auto_daemon 内 sleep，`_do_theme_change` 链的 `set_kitty_theme &` / wallpaper `( ... & )` / `fcitx5 -r &` / `xsettingsd &` 全继承 FD 9 —— 开机首次切换拉起的常驻 xsettingsd 会永久占锁致后续 daemon 秒退 (auto 假死)。现四处均加 `9>&-`，静态守卫 `tests/theme-autofix_test.sh` G1 (旧代码 FAIL)

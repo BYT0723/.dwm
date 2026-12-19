@@ -5,7 +5,8 @@
 #   B. 锁屏期间阻塞切换, 解锁后立即切换
 # 运行: bash tests/theme_test.sh
 
-SCRIPT="$HOME/.dwm/tools/theme.sh"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$REPO/tools/theme.sh"
 TEST_DIR=$(mktemp -d)
 DAEMON=""
 
@@ -46,6 +47,13 @@ EOF
 cat >"$BIN/sleep" <<'EOF'
 #!/usr/bin/env bash
 echo "sleep $1" >>"$MOCK_LOG"
+# C2 用: 首次短轮询 sleep 时把模拟的 fetch 结果落盘
+if [ "$1" = "0.5" ] && [ -n "$SLEEP_FEED_PENDING" ] && [ -f "$SLEEP_FEED_PENDING" ] &&
+    [ ! -e "$SLEEP_FEED_ARM" ]; then
+    cp "$SLEEP_FEED_PENDING" "$SLEEP_FEED_TARGET" 2>/dev/null &&
+        rm -f "$SLEEP_FEED_TARGET.fetching" &&
+        : >"$SLEEP_FEED_ARM"
+fi
 EOF
 
 cat >"$BIN/pgrep" <<'EOF'
@@ -75,6 +83,9 @@ done
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
 export THEME_LOCK="$TEST_DIR/theme-auto.lock"
+export SLEEP_FEED_ARM="$TEST_DIR/feed-armed"
+export SLEEP_FEED_PENDING="$TEST_DIR/pending-sun-times"
+export SLEEP_FEED_TARGET="$HOME/.local/state/dwm/cache/sun-times"
 export MOCK_LOG="$TEST_DIR/log" \
     MOCK_NOW_FILE="$MOCK_NOW_FILE" MOCK_TODAY_FILE="$MOCK_TODAY_FILE" MOCK_LOCK_FILE="$MOCK_LOCK_FILE"
 
@@ -143,23 +154,32 @@ set_locked 0
 /bin/sleep 0.3
 check "解锁后立即切换 (dark→light)" "grep -q '^theme_change light$' \"\$MOCK_LOG\""
 
-# ---- 场景 C: 缓存缺失短重试, 取到缓存后切换 ----
+# ---- 场景 C: 缓存缺失短轮询, 取到缓存后立即切换 ----
 stop_daemon
-rm -f "$HOME/.local/state/dwm/cache/sun-times" "$HOME/.local/state/dwm/cache/sun-times.fetching"
+rm -f "$HOME/.local/state/dwm/cache/sun-times" "$HOME/.local/state/dwm/cache/sun-times.fetching" \
+    "$SLEEP_FEED_PENDING" "$SLEEP_FEED_ARM"
 echo dark >"$HOME/.local/state/dwm/current-theme"
 set_now "$(/usr/bin/date -d "$TODAY 07:00" +%s)"
 : >"$MOCK_LOG"
 start_daemon
 /bin/sleep 0.3
-check "缓存缺失时短轮询 (sleep 30), 不睡 1800" \
-    "grep -q '^sleep 30$' \"\$MOCK_LOG\" && ! grep -q '^sleep 1800' \"\$MOCK_LOG\""
-check "缓存缺失时不切换" "! grep -q '^theme_change' \"\$MOCK_LOG\""
+check "C1 缓存缺失时短轮询 (sleep 0.5), 不睡 1800" \
+    "grep -q '^sleep 0.5$' \"\$MOCK_LOG\" && ! grep -q '^sleep 1800' \"\$MOCK_LOG\""
+check "C1 缓存缺失时不切换" "! grep -q '^theme_change' \"\$MOCK_LOG\""
 
-# 模拟后台拉取完成: 手写缓存 (复用文件头的 SR/SS/SR2), 推到 15:00 应切 light
-printf '%s|%s|%s|%s\n' "$TODAY" "$SR" "$SS" "$SR2" >"$HOME/.local/state/dwm/cache/sun-times"
+# 模拟后台 fetch 在短轮询期间落盘: 首次 sleep 0.5 时写好缓存, 推到 15:00 应立刻切 light
+stop_daemon
+rm -f "$HOME/.local/state/dwm/cache/sun-times" "$HOME/.local/state/dwm/cache/sun-times.fetching" \
+    "$TEST_DIR/feed-armed"
+printf '%s|%s|%s|%s\n' "$TODAY" "$SR" "$SS" "$SR2" >"$SLEEP_FEED_PENDING"
+echo dark >"$HOME/.local/state/dwm/current-theme"
 set_now "$(/usr/bin/date -d "$TODAY 15:00" +%s)"
+: >"$MOCK_LOG"
+start_daemon
 /bin/sleep 0.3
-check "取到缓存后重算并切换 (dark→light)" "grep -q '^theme_change light$' \"\$MOCK_LOG\""
+check "C2 短轮询拿到缓存后立即切换 (无需等 sleep 30)" \
+    "grep -q '^theme_change light$' \"\$MOCK_LOG\" && ! grep -q '^sleep 30$' \"\$MOCK_LOG\""
+rm -f "$SLEEP_FEED_PENDING"
 
 # ---- 静态守卫: auto_daemon 内所有 sleep 必须关闭 flock FD ----
 check "auto_daemon 的 sleep 均带 9>&- (孤儿进程不占锁)" \

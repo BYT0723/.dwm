@@ -372,6 +372,15 @@ _do_theme_change() {
     sleep 0.3
 }
 
+# 主题切换后的 dwm SIGHUP: 先写轻量重载 marker (autostart.sh 消费并只重载状态栏),
+# 避免每次切主题重启整套应用/守护进程. marker 写失败退化为完整 autostart, 不影响正确性.
+signal_dwm_theme_reload() {
+    local marker="${THEME_RELOAD_MARKER:-/tmp/dwm-status/theme-reload}"
+    mkdir -p "$(dirname "$marker")" 2>/dev/null
+    touch "$marker" 2>/dev/null
+    pkill -SIGHUP -x dwm
+}
+
 # ---------- auto theme ----------
 
 get_auto_config() {
@@ -605,10 +614,16 @@ auto_daemon() {
 
         local times sunrise sunset next_sunrise
         if ! times=$(get_sun_times 2>/dev/null); then
-            # 缓存缺失时已触发后台异步拉取, 短轮询等待即可 (.fetching 锁防刷,
-            # 1 分钟内不重复拉); 不能睡 1800: 开机首次无缓存会延迟切换半小时
-            sleep 30 9>&-
-            continue
+            # get_sun_times 已触发后台拉取 (curl 上限约 7s); 短轮询本地缓存,
+            # 结果落盘即继续, 不再固定 sleep 30 让首次/跨日/唤醒后切换白等
+            for _ in {1..15}; do
+                sleep 0.5 9>&-
+                times=$(get_sun_times 2>/dev/null) && break
+            done
+            if [ -z "$times" ]; then
+                sleep 30 9>&-
+                continue
+            fi
         fi
         read sunrise sunset next_sunrise <<<"$times"
         # 缓存手改/损坏时非数字会坍缩成 epoch 0 (bash 空变量即 0),
@@ -669,7 +684,7 @@ auto_daemon() {
             # _do_theme_change 空模式 early-return 时 current-theme 不变,
             # 以文件校验为准再 SIGHUP, 避免无意义重启风暴
             # -x 锚定 comm: 裸 `dwm` 会连带命中 sddm 的 dwm-session 包装脚本
-            [ "$(get_current_theme)" = "$desired" ] && pkill -SIGHUP -x dwm
+            [ "$(get_current_theme)" = "$desired" ] && signal_dwm_theme_reload
             sleep 0.5 9>&-
         fi
 
@@ -720,7 +735,7 @@ apply)
     [ "$(get_auto_config "auto.enabled")" = "true" ] && "$0" auto off
     _do_theme_change "$mode"
     # -x 锚定 comm: 裸 `dwm` 会连带命中 sddm 的 dwm-session 包装脚本
-    pkill -SIGHUP -x dwm
+    signal_dwm_theme_reload
     exit 0
     ;;
 auto)

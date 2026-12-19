@@ -217,7 +217,7 @@ handle_conf() {
     [ -n "$cur" ] || return
     _do_theme_change "$cur"
     # -x 锚定 comm: 裸 `dwm` 会连带命中 sddm 的 dwm-session 包装脚本
-    pkill -SIGHUP -x dwm
+    signal_dwm_theme_reload
 }
 
 module_loop

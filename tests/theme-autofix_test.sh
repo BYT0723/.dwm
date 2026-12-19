@@ -58,7 +58,15 @@ EOF
 
 cat >"$BIN/pkill" <<'EOF'
 #!/usr/bin/env bash
-echo "pkill $*" >>"$MOCK_LOG"
+if [ "$1" = "-SIGHUP" ]; then
+    if [ -n "$THEME_RELOAD_MARKER" ] && [ -f "$THEME_RELOAD_MARKER" ]; then
+        echo "pkill marker=yes $*" >>"$MOCK_LOG"
+    else
+        echo "pkill marker=no $*" >>"$MOCK_LOG"
+    fi
+else
+    echo "pkill $*" >>"$MOCK_LOG"
+fi
 EOF
 
 # 默认 curl 失败 (模拟断网); 场景 F 按需改写
@@ -87,6 +95,7 @@ done
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
 export THEME_LOCK="$TEST_DIR/theme-auto.lock"
+export THEME_RELOAD_MARKER="$TEST_DIR/state/theme-reload"
 export CURL_API_BODY=""
 export MOCK_LOG="$TEST_DIR/log" \
     MOCK_NOW_FILE="$MOCK_NOW_FILE" MOCK_TODAY_FILE="$MOCK_TODAY_FILE" MOCK_LOCK_FILE="$MOCK_LOCK_FILE"
@@ -238,6 +247,22 @@ rm -f "$PF"
 if [ "$PF_HAD" = "1" ]; then echo "$PF_SAVED" >"$PF"; fi
 export THEME_LOCK="$TEST_DIR/theme-auto.lock"
 
+# ---- 场景 K: 主题触发 dwm SIGHUP 前写 autostart 轻量重载 marker ----
+# auto 翻转 (窗口外) 触发 SIGHUP 时 marker 必须先落盘, 让 autostart.sh 走精简路径
+stop_daemon
+printf '%s|%s|%s|%s\n' "$TODAY" "$SR" "$SS" "$SR2" >"$CACHE"
+echo light >"$HOME/.local/state/dwm/current-theme"
+set_now "$(/usr/bin/date -d "$TODAY 23:00" +%s)"
+rm -f "$THEME_RELOAD_MARKER"
+: >"$MOCK_LOG"
+start_daemon
+/bin/sleep 0.3
+check "K1 自动切换前写入 theme-reload marker" "[ -f \"$THEME_RELOAD_MARKER\" ]"
+check "K2 SIGHUP 时 marker 已存在 (先写后 pkill)" \
+    "grep -q '^pkill marker=yes -SIGHUP -x dwm$' \"\$MOCK_LOG\""
+stop_daemon
+rm -f "$THEME_RELOAD_MARKER"
+
 # ---- 场景 J: SIGHUP dwm 必须 -x 锚定 ----
 # pkill 的 pattern 是未锚定正则, 匹配 /proc/<pid>/comm。sddm 的会话包装脚本
 # dwm-session 的 comm 恰好含 "dwm", 裸 `pkill -SIGHUP dwm` 会把它一起杀掉 →
@@ -245,5 +270,9 @@ export THEME_LOCK="$TEST_DIR/theme-auto.lock"
 # allow_active=yes 放行, `systemctl reboot` 退回 auth_admin_keep 弹密码。
 check "J1 dwm SIGHUP 用 -x 锚定 comm (不误杀 dwm-session)" \
     "[ -z \"\$(grep -h 'SIGHUP dwm' \"$SCRIPT\" \"$REPO/rofi/scripts/theme.sh\" | grep -v -- '-SIGHUP -x dwm')\" ]"
+check "J2 theme 的 dwm SIGHUP 统一经 signal_dwm_theme_reload (自动/手动/编辑配置)" \
+    "[ \"\$(grep -c 'signal_dwm_theme_reload' \"$SCRIPT\")\" -ge 3 ] &&
+     [ \"\$(grep -c 'signal_dwm_theme_reload' \"$REPO/rofi/scripts/theme.sh\")\" -ge 1 ] &&
+     [ \"\$(grep -h 'pkill -SIGHUP -x dwm' \"$SCRIPT\" \"$REPO/rofi/scripts/theme.sh\" | wc -l)\" -eq 1 ]"
 
 exit $fail
