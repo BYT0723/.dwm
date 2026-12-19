@@ -93,6 +93,7 @@ source "$SCRIPT"
 
 # 重定义, 避免污染真实配置/通知/桌面 (须模拟写 current-theme, 否则每轮重复切换)
 _do_theme_change() { echo "theme_change $1" >>"$MOCK_LOG"; echo "$1" >"$HOME/.local/state/dwm/current-theme"; }
+_reload_statusbar() { echo "status_reboot" >>"$MOCK_LOG"; }
 tool-notify() { echo "notify $*" >>"$MOCK_LOG"; }
 
 fail=0
@@ -105,6 +106,16 @@ check() { # desc cond
     fi
 }
 
+wait_log() { # pattern [tries] - real-time wait so scheduler load can't race the daemon
+    local i=0
+    while [ "$i" -lt "${2:-60}" ]; do
+        grep -q "$1" "$MOCK_LOG" && return 0
+        /bin/sleep 0.05
+        i=$((i + 1))
+    done
+    return 1
+}
+
 cleanup() {
     [ -n "$DAEMON" ] && kill "$DAEMON" 2>/dev/null
     rm -rf "$TEST_DIR"
@@ -115,8 +126,15 @@ trap cleanup EXIT
 # 会在清 log 之后落下 theme_change, 误杀"…不切换"断言 (mock sleep 瞬时返回,
 # daemon 热循环使该竞态在负载高时必现; 生产代码按读到的有效数据切换是正确的)
 stop_daemon() {
+    local i=0
     [ -n "$DAEMON" ] && kill "$DAEMON" 2>/dev/null
     [ -n "$DAEMON" ] && wait "$DAEMON" 2>/dev/null
+    # 热循环下 daemon 的瞬时命令替换子 shell 可能仍继承 flock FD 9; 等锁释放,
+    # 否则紧接着启动的新 daemon 会 _auto_lock 失败静默退出 (mock sleep 放大窗口)
+    while [ "$i" -lt 100 ] && ! /usr/bin/flock -n "$THEME_LOCK" true; do
+        /bin/sleep 0.02
+        i=$((i + 1))
+    done
     DAEMON=""
 }
 start_daemon() {
@@ -162,7 +180,7 @@ echo dark >"$HOME/.local/state/dwm/current-theme"
 set_now "$(/usr/bin/date -d "$TODAY 07:00" +%s)"
 : >"$MOCK_LOG"
 start_daemon
-/bin/sleep 0.3
+wait_log '^sleep 0.5$' 60 || true
 check "C1 缓存缺失时短轮询 (sleep 0.5), 不睡 1800" \
     "grep -q '^sleep 0.5$' \"\$MOCK_LOG\" && ! grep -q '^sleep 1800' \"\$MOCK_LOG\""
 check "C1 缓存缺失时不切换" "! grep -q '^theme_change' \"\$MOCK_LOG\""
@@ -176,7 +194,7 @@ echo dark >"$HOME/.local/state/dwm/current-theme"
 set_now "$(/usr/bin/date -d "$TODAY 15:00" +%s)"
 : >"$MOCK_LOG"
 start_daemon
-/bin/sleep 0.3
+wait_log '^theme_change light$' 80 || true
 check "C2 短轮询拿到缓存后立即切换 (无需等 sleep 30)" \
     "grep -q '^theme_change light$' \"\$MOCK_LOG\" && ! grep -q '^sleep 30$' \"\$MOCK_LOG\""
 rm -f "$SLEEP_FEED_PENDING"

@@ -372,13 +372,16 @@ _do_theme_change() {
     sleep 0.3
 }
 
-# 主题切换后的 dwm SIGHUP: 先写轻量重载 marker (autostart.sh 消费并只重载状态栏),
-# 避免每次切主题重启整套应用/守护进程. marker 写失败退化为完整 autostart, 不影响正确性.
+# 主题切换后的配色重载: dwm 收到 SIGUSR1 就地重读 xrdb/重建 scheme/重绘,
+# 不 exec 也不跑 autostart; 状态栏 daemon 配色在启动时读取, 需单独重启.
+_reload_statusbar() {
+    [ -f "$WORK_DIR/dwm-status.sh" ] || return 0
+    /bin/bash "$WORK_DIR/dwm-status.sh" reboot 9>&- >/dev/null 2>&1 &
+}
+
 signal_dwm_theme_reload() {
-    local marker="${THEME_RELOAD_MARKER:-/tmp/dwm-status/theme-reload}"
-    mkdir -p "$(dirname "$marker")" 2>/dev/null
-    touch "$marker" 2>/dev/null
-    pkill -SIGHUP -x dwm
+    _reload_statusbar
+    pkill -USR1 -x dwm
 }
 
 # ---------- auto theme ----------

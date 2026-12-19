@@ -6,19 +6,6 @@ TOOLS_DIR="$WORK_DIR/tools"
 # conky 是否自启动
 CONKY_AUTOSTART=1
 
-# 主题切换触发的 dwm SIGHUP: 只重载状态栏配色, 不重跑整套 autostart
-# (避免 autorandr/托盘/守护进程重复重启拖慢切换并引起闪烁).
-# marker 由 tools/theme.sh signal_dwm_theme_reload 写入; 超过 1 分钟视为残留.
-THEME_RELOAD_MARKER="${THEME_RELOAD_MARKER:-/tmp/dwm-status/theme-reload}"
-if [ -f "$THEME_RELOAD_MARKER" ]; then
-    if find "$THEME_RELOAD_MARKER" -mmin -1 2>/dev/null | grep -q .; then
-        rm -f "$THEME_RELOAD_MARKER"
-        /bin/bash "$WORK_DIR/dwm-status.sh" reboot
-        exit 0
-    fi
-    rm -f "$THEME_RELOAD_MARKER"
-fi
-
 # 显示器布局初始化
 [ -n "$(command -v autorandr)" ] && autorandr --change
 
