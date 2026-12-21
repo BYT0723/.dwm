@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # dwm-status.sh panes() 回归测试:
 #   A. block 只带 status id + 内容, 不再注入 ^b pane 底色
-#      (底色由 dwm 的 SchemeStatus + loadxrdb(dwm.col_black) 决定, 与
+#      (底色由 dwm 的 SchemeStatus + loadxrdb(palette.color0) 决定, 与
 #       writer 的 xrdb -query 同源同值, 故 ^b 是重复写入)
 #   B. 空 block 只留 id 字节, 由 dwm 的 bar_blocks 丢弃 (无可见文本)
 #      (weather 例外: 颜色码本身算可见文本, 必须带内容才输出)

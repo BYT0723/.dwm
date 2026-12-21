@@ -218,7 +218,7 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 | `quicklinks.json` | 书签 `links[]` + 搜索引擎 `searcher[]` |
 | `wallpaper.json` | 每屏/组参数（目录、随机类型与深度、`video-render{volume,fps}`）+ `groups` |
 | `theme.json` | 亮暗主题、自动切换（日出日落偏移、过渡分钟数、锚点）、光标、DPI、每屏端点亮度 |
-| `colorschemes/` | `theme.json` 的 `light/dark.colorscheme` 引用的配色方案 |
+| `colorschemes/` | `theme.json` 的 `light/dark.colorscheme` 引用的配色方案（`color0`–`color15` + `background`/`foreground`/`cursor`/`reverse_cursor`，写入 xrdb 为 `palette.<key>`） |
 
 状态文件由脚本自动维护，不是配置：`~/.local/state/dwm/`（`current-theme`、`cache/sun-times`、`wallpaper-last.json`）、`~/.local/state/xwallpaper/state`（壁纸持久化，`keep` 区分当前/last）、`~/.xsettingsd`（XSETTINGS 广播）。
 

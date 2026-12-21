@@ -271,6 +271,17 @@ eq("H2 仅 sing-box → sing-box 图标/变体菜单",
 os.environ["MOCK_PGREP"] = "none"
 eq("H3 都没有 → 隐藏", dt.compute("proxy", COLORS)["visible"], False)
 
+# ---------- I. load_colors: color0..7 → ANSI 名称 ----------
+print("I. load_colors")
+names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+q = "\n".join(f"palette.color{i}: #{i:06x}" for i in range(8))
+q += "\npalette.color8: #888888\npalette.background: #e1e2e7\npalette.foreground: #3760bf\n"
+lc = dt.load_colors(q)
+for i, name in enumerate(names):
+    eq(f"I1 color{i} → {name}", lc[name], f"#{i:06x}")
+legacy = dt.load_colors("dwm.col_color0: #999999\n")
+eq("I2 旧 dwm.col_* 键不再生效", legacy["black"], dt.DEFAULT_COLORS["black"])
+
 print()
 print(f"{passed} passed, {fail} failed")
 sys.exit(0 if fail == 0 else 1)

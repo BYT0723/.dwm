@@ -191,8 +191,12 @@ def menu_definitions():
     return MENUS
 
 
+ANSI_COLOR_NAMES = ("black", "red", "green", "yellow", "blue", "magenta",
+                    "cyan", "white")
+
+
 def load_colors(query=None):
-    """xrdb 的 dwm.col_* → 调色板 (light 主题优先 light_*, dark 只用普通键)。"""
+    """xrdb 的 palette.color0..7 → ANSI 调色板 (缺失回退 DEFAULT_COLORS)。"""
     if query is None:
         try:
             query = subprocess.run(["xrdb", "-query"], capture_output=True,
@@ -204,17 +208,11 @@ def load_colors(query=None):
         key, sep, val = line.partition(":")
         if sep:
             raw[key.strip()] = val.strip()
-    theme = raw.get("dwm.col_theme", "")
     colors = dict(DEFAULT_COLORS)
-    for key, val in raw.items():
-        if not key.startswith("dwm.col_"):
-            continue
-        name = key[len("dwm.col_"):]
-        if theme == "light":
-            if name.startswith("light_") and val:
-                colors[name[len("light_"):]] = val
-        elif not name.startswith("light_"):
-            colors[key[len("dwm.col_"):]] = val
+    for i, name in enumerate(ANSI_COLOR_NAMES):
+        val = raw.get(f"palette.color{i}")
+        if val:
+            colors[name] = val
     return colors
 
 

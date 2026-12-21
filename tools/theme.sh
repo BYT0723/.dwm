@@ -55,7 +55,7 @@ get_bg_fg_colors() {
       map[$1] = $2
     }
     END {
-      print map["dwm.col_black"], map["dwm.col_white"]
+      print map["palette.background"], map["palette.foreground"]
     }
   '
 }
@@ -84,9 +84,9 @@ set_dwm_theme() {
 
     scheme=$(jq -r ".[\"$mode\"].colorscheme // empty" "$THEME_CONF")
 
-    sed -i '/^dwm\.col_/d' "$file"
+    sed -i -e '/^dwm\.col_/d' -e '/^palette\./d' "$file"
     [ -n "$scheme" ] && [ -f "$cs_dir/$scheme.json" ] &&
-        jq -r 'to_entries[] | "dwm.col_\(.key): \(.value)"' "$cs_dir/$scheme.json" >>"$file"
+        jq -r 'to_entries[] | "palette.\(.key): \(.value)"' "$cs_dir/$scheme.json" >>"$file"
 
     mkdir -p "$HOME/.local/state/dwm"
     echo "$mode" >"$HOME/.local/state/dwm/current-theme"

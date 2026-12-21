@@ -14,7 +14,7 @@ blue=#7aa2f7
 cyan=#7dcfff
 red=#d47d85
 
-# load color from xrdb (.Xresources)
+# load color from xrdb (.Xresources; palette.color0..7 → ANSI names)
 eval "$(
     xrdb -query | awk -F: '
     {
@@ -23,32 +23,10 @@ eval "$(
     }
 
     END {
-      theme = map["dwm.col_theme"]
-
-      for (k in map) {
-        if (k !~ /^dwm\.col_/) continue
-
-        name = k
-        sub(/^dwm\.col_/, "", name)
-
-        # theme logic
-        if (theme == "light") {
-          # light: prefer light_ if exists, fallback normal
-          if (name ~ /^light_/) {
-            base = name
-            sub(/^light_/, "", base)
-
-            # ensure fallback exists
-            if (map[k] != "") {
-              printf("%s=%s\n", base, map[k])
-            }
-          }
-        } else {
-          # dark: normal colors only
-          if (name !~ /^light_/) {
-            printf("%s=%s\n", name, map[k])
-          }
-        }
+      split("black red green yellow blue magenta cyan white", names, " ")
+      for (i = 0; i < 8; i++) {
+        v = map["palette.color" i]
+        if (v != "") printf("%s=%s\n", names[i + 1], v)
       }
     }'
 )"
