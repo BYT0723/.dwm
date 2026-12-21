@@ -44,9 +44,11 @@ application_launch() {
     launch restart blueman-applet "blueman-applet"
     # pluseaudio systray icon
     launch restart pasystray "pasystray"
-    # input method
-    fcitx5 -r &
-    # launch restart fcitx5 "fcitx5"
+    # input method: 仅未运行时启动, 不用 fcitx5 -r 替换运行中实例
+    # (新旧实例交替时旧进程卸载 xim addon 会清空 XIM_SERVERS, st 无法输入)
+    if ! pgrep -x fcitx5 >/dev/null 2>&1; then
+        fcitx5 &
+    fi
     # auto mount
     launch restart udiskie "udiskie -sn"
     # 屏保

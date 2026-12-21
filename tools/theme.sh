@@ -144,16 +144,12 @@ set_fcitx5_theme() {
     _ensure_config_line "$file" "^DarkTheme=.*" "DarkTheme=$dark_theme"
     _ensure_config_line "$file" "^UseDarkTheme=.*" "UseDarkTheme=True"
 
-    fcitx5 -r 9>&- &
-    local new_pid
-    for i in {1..10}; do
-        sleep 0.1
-        new_pid=$(pgrep -n fcitx5 2>/dev/null) && break
-    done
-    if [ -n "$new_pid" ]; then
-        mkdir -p "/tmp/dwm-status" &&
-            echo "$new_pid" >"/tmp/dwm-status/autostart-launch-fcitx5.pid"
-    fi
+    # 让运行中的 fcitx5 经 D-Bus 重载 classicui, 不重启进程:
+    # `fcitx5 -r` 新旧实例交替时旧进程卸载 xim addon 会清空 root XIM_SERVERS,
+    # 导致只走 XIM 的客户端 (st) 无法输入 (GTK/Qt 走 D-Bus 不受影响)。
+    # --auto-start=no: fcitx5 未运行时立即失败不拉起服务, 切换仍继续。
+    busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller \
+        org.fcitx.Fcitx.Controller1 ReloadAddonConfig s classicui >/dev/null 2>&1 || true
 }
 
 restart_snixembed() {
@@ -365,7 +361,7 @@ _do_theme_change() {
         "$WORK_DIR/tools/wallpaper.sh" --theme "$mode" 9>&- || true
     fi
 
-    # Wait for all theme changes to settle (especially fcitx5 restart,
+    # Wait for all theme changes to settle (especially fcitx5 config reload,
     # xrdb merge, and GTK/Qt theme reload) before the SIGHUP that
     # follows. Otherwise dwm restart races with tray client re-init,
     # causing blank icons and frozen Electron/GTK clients (e.g. xunlei).
