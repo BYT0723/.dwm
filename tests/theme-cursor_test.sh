@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# theme.sh cursor 按 mode 覆盖回归测试 (get_cursor_config + set_dwm_theme/set_gtk_theme):
+# theme.sh cursor 按 mode 配置回归测试 (get_cursor_config + set_dwm_theme/set_gtk_theme):
 # 运行: bash tests/theme-cursor_test.sh
 SCRIPT="$(dirname "$(dirname "$(readlink -f "$0")")")/tools/theme.sh"
 
@@ -43,47 +43,49 @@ reset_out() {
     touch "$HOME/.Xresources"
 }
 
-# ---------- 场景 1: 无 mode cursor → 全局值 (旧行为) ----------
+# ---------- 场景 1: 旧顶层 cursor 不再读取 ----------
 write_conf '{"cursor":{"theme":"G-Theme","size":28},"light":{"gtk":"T","icon":"I"},"dark":{"gtk":"T","icon":"I"}}'
-check "s1 light theme 回退全局" '[ "$(get_cursor_config light theme)" = "G-Theme" ]'
-check "s1 light size 回退全局" '[ "$(get_cursor_config light size)" = "28" ]'
-check "s1 dark theme 回退全局" '[ "$(get_cursor_config dark theme)" = "G-Theme" ]'
+check "s1 light theme 忽略全局" '[ -z "$(get_cursor_config light theme)" ]'
+check "s1 light size 忽略全局" '[ -z "$(get_cursor_config light size)" ]'
+check "s1 dark theme 忽略全局" '[ -z "$(get_cursor_config dark theme)" ]'
 reset_out
 set_dwm_theme light
-check "s1 Xresources theme=全局" 'grep -qx "Xcursor.theme: G-Theme" "$HOME/.Xresources"'
-check "s1 Xresources size=全局" 'grep -qx "Xcursor.size: 28" "$HOME/.Xresources"'
+check "s1 Xresources 无全局光标" '! grep -q "Xcursor" "$HOME/.Xresources"'
 set_gtk_theme light
-check "s1 gtk3 theme=全局" 'grep -qx "gtk-cursor-theme-name=G-Theme" "$HOME/.config/gtk-3.0/settings.ini"'
-check "s1 xsettingsd theme=全局" 'grep -qx "Gtk/CursorThemeName \"G-Theme\"" "$HOME/.xsettingsd"'
-check "s1 gsettings theme=全局" 'grep -qx "set org.gnome.desktop.interface cursor-theme G-Theme" "$GSETTINGS_LOG"'
+check "s1 gtk3 无全局光标" '! grep -q "cursor" "$HOME/.config/gtk-3.0/settings.ini"'
+check "s1 xsettingsd 无全局光标" '! grep -q "Cursor" "$HOME/.xsettingsd"'
+check "s1 gsettings 无全局光标" '! grep -q "cursor" "$GSETTINGS_LOG"'
 
-# ---------- 场景 2: mode 只配 theme → theme 取 mode，size 取全局 ----------
-write_conf '{"cursor":{"theme":"G-Theme","size":28},"light":{"gtk":"T","icon":"I","cursor":{"theme":"L-Theme"}},"dark":{"gtk":"T","icon":"I"}}'
-check "s2 light theme 取 mode" '[ "$(get_cursor_config light theme)" = "L-Theme" ]'
-check "s2 light size 回退全局" '[ "$(get_cursor_config light size)" = "28" ]'
+# ---------- 场景 2: light/dark 各自配置独立生效 ----------
+write_conf '{"light":{"gtk":"T","icon":"I","cursor":{"theme":"L-Theme","size":20}},"dark":{"gtk":"T","icon":"I","cursor":{"theme":"D-Theme","size":30}}}'
+check "s2 light theme 取 light" '[ "$(get_cursor_config light theme)" = "L-Theme" ]'
+check "s2 light size 取 light" '[ "$(get_cursor_config light size)" = "20" ]'
+check "s2 dark theme 取 dark" '[ "$(get_cursor_config dark theme)" = "D-Theme" ]'
+check "s2 dark size 取 dark" '[ "$(get_cursor_config dark size)" = "30" ]'
 reset_out
 set_dwm_theme light
-check "s2 Xresources theme=mode" 'grep -qx "Xcursor.theme: L-Theme" "$HOME/.Xresources"'
-check "s2 Xresources size=全局" 'grep -qx "Xcursor.size: 28" "$HOME/.Xresources"'
+check "s2 Xresources theme=light" 'grep -qx "Xcursor.theme: L-Theme" "$HOME/.Xresources"'
+check "s2 Xresources size=light" 'grep -qx "Xcursor.size: 20" "$HOME/.Xresources"'
 set_gtk_theme light
-check "s2 gtk3 theme=mode" 'grep -qx "gtk-cursor-theme-name=L-Theme" "$HOME/.config/gtk-3.0/settings.ini"'
-check "s2 gtk3 size=全局" 'grep -qx "gtk-cursor-theme-size=28" "$HOME/.config/gtk-3.0/settings.ini"'
-check "s2 gsettings theme=mode" 'grep -qx "set org.gnome.desktop.interface cursor-theme L-Theme" "$GSETTINGS_LOG"'
-check "s2 gsettings size=全局" 'grep -qx "set org.gnome.desktop.interface cursor-size 28" "$GSETTINGS_LOG"'
+check "s2 gtk3 theme=light" 'grep -qx "gtk-cursor-theme-name=L-Theme" "$HOME/.config/gtk-3.0/settings.ini"'
+check "s2 gtk3 size=light" 'grep -qx "gtk-cursor-theme-size=20" "$HOME/.config/gtk-3.0/settings.ini"'
+check "s2 gsettings theme=light" 'grep -qx "set org.gnome.desktop.interface cursor-theme L-Theme" "$GSETTINGS_LOG"'
+check "s2 gsettings size=light" 'grep -qx "set org.gnome.desktop.interface cursor-size 20" "$GSETTINGS_LOG"'
 
-# ---------- 场景 3: mode 只配 size → 反之 ----------
+# ---------- 场景 3: mode 缺字段不回退其他 mode/全局 ----------
 write_conf '{"cursor":{"theme":"G-Theme","size":28},"light":{"gtk":"T","icon":"I"},"dark":{"gtk":"T","icon":"I","cursor":{"size":48}}}'
-check "s3 dark theme 回退全局" '[ "$(get_cursor_config dark theme)" = "G-Theme" ]'
-check "s3 dark size 取 mode" '[ "$(get_cursor_config dark size)" = "48" ]'
+check "s3 dark theme 不回退全局" '[ -z "$(get_cursor_config dark theme)" ]'
+check "s3 dark size 取 dark" '[ "$(get_cursor_config dark size)" = "48" ]'
+check "s3 light theme 不回退全局" '[ -z "$(get_cursor_config light theme)" ]'
 reset_out
 set_dwm_theme dark
-check "s3 Xresources theme=全局" 'grep -qx "Xcursor.theme: G-Theme" "$HOME/.Xresources"'
-check "s3 Xresources size=mode" 'grep -qx "Xcursor.size: 48" "$HOME/.Xresources"'
+check "s3 Xresources 无全局 theme" '! grep -q "Xcursor.theme" "$HOME/.Xresources"'
+check "s3 Xresources size=dark" 'grep -qx "Xcursor.size: 48" "$HOME/.Xresources"'
 set_gtk_theme dark
-check "s3 xsettingsd size=mode" 'grep -qx "Gtk/CursorThemeSize 48" "$HOME/.xsettingsd"'
+check "s3 xsettingsd size=dark" 'grep -qx "Gtk/CursorThemeSize 48" "$HOME/.xsettingsd"'
 
 # ---------- 场景 4: mode 全配 → 全取 mode ----------
-write_conf '{"cursor":{"theme":"G-Theme","size":28},"light":{"gtk":"T","icon":"I","cursor":{"theme":"L-Theme","size":20}},"dark":{"gtk":"T","icon":"I"}}'
+write_conf '{"light":{"gtk":"T","icon":"I","cursor":{"theme":"L-Theme","size":20}},"dark":{"gtk":"T","icon":"I"}}'
 check "s4 light theme 取 mode" '[ "$(get_cursor_config light theme)" = "L-Theme" ]'
 check "s4 light size 取 mode" '[ "$(get_cursor_config light size)" = "20" ]'
 reset_out
@@ -103,7 +105,7 @@ check "s5 gtk3 无光标行" '! grep -q "cursor" "$HOME/.config/gtk-3.0/settings
 check "s5 xsettingsd 无光标行" '! grep -q "Cursor" "$HOME/.xsettingsd"'
 
 # ---------- 场景 6: 历史 `key = value` 格式/重复键 → 收敛为唯一行, 并同步 gsettings gtk-theme ----------
-write_conf '{"cursor":{"theme":"G-Theme","size":28},"light":{"gtk":"L-Theme","icon":"L-Icon"},"dark":{"gtk":"D-Theme","icon":"D-Icon"}}'
+write_conf '{"light":{"gtk":"L-Theme","icon":"L-Icon"},"dark":{"gtk":"D-Theme","icon":"D-Icon"}}'
 reset_out
 printf '%s\n' \
     'gtk-theme-name = "Old-Theme"' \

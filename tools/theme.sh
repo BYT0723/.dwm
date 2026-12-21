@@ -15,11 +15,11 @@ get_theme_config() {
         '.[$mode] | getpath($key | split("."))? // empty' "$THEME_CONF"
 }
 
-# 光标按 mode 覆盖: .<mode>.cursor.<key> 优先, 缺失回退全局 .cursor.<key>
+# 光标按 mode 配置: 只读 .<mode>.cursor.<key>
 get_cursor_config() {
     local mode="$1" key="$2"
     jq -r --arg mode "$mode" --arg key "$key" \
-        '.[$mode].cursor[$key] // .cursor[$key] // empty' "$THEME_CONF"
+        '.[$mode].cursor[$key] // empty' "$THEME_CONF"
 }
 
 # 写一行 key=value: 先删掉全部同类旧行再追加一条。
