@@ -3,25 +3,32 @@
 WORK_DIR=$(dirname "$0")
 
 term() {
-    # new different termina by $Type
+    local emu=${TERM_EMU:-st}
+
     case "$1" in
     "float")
         shift
-        local w=160c h=48c
+        local w=160 h=48
         source "$WORK_DIR"/utils/monitor.sh
-        is_portrait && {
-            w=100c
-            h=56c
-        }
-        kitty --class float-term \
-            -o font_size=10 \
-            -o initial_window_width=$w \
-            -o initial_window_height=$h \
-            tmux new -s "float-term-$RANDOM" -n main \; set destroy-unattached on &
+        is_portrait && { w=100 h=56; }
+        case "$emu" in
+        kitty)
+            kitty --class float-term \
+                -o font_size=10 \
+                -o initial_window_width=${w}c \
+                -o initial_window_height=${h}c \
+                tmux new -s "float-term-$RANDOM" -n main \; set destroy-unattached on &
+            ;;
+        st)
+            st -c float-term -s 14 -g "${w}x${h}+0+0" &
+            ;;
+        esac
         ;;
     *)
-        # WINIT_X11_SCALE_FACTOR=1 alacritty $@ &
-        kitty &
+        case "$emu" in
+        kitty) kitty "$@" & ;;
+        *) st "$@" & ;;
+        esac
         ;;
     esac
 }
