@@ -1,6 +1,7 @@
 #!/bin/bash
 
 WORK_DIR=$(dirname "$0")
+TERM_EMU=st
 
 term() {
     local emu=${TERM_EMU:-st}
@@ -8,9 +9,9 @@ term() {
     case "$1" in
     "float")
         shift
-        local w=160 h=48
+        local w=140 h=42
         source "$WORK_DIR"/utils/monitor.sh
-        is_portrait && { w=100 h=56; }
+        is_portrait && { w=96 h=56; }
         case "$emu" in
         kitty)
             kitty --class float-term \
@@ -27,7 +28,7 @@ term() {
     *)
         case "$emu" in
         kitty) kitty "$@" & ;;
-        *) st "$@" & ;;
+        *) "$emu" -e "$@" & ;;
         esac
         ;;
     esac

@@ -9,7 +9,7 @@
 ROFI_SCRIPT_DIR="$(dirname $0)/rofi/scripts"
 TOOLS_DIR="$(dirname $0)/tools"
 WORK_DIR=$(dirname $0)
-terminal="${TERMINAL:-kitty}"
+terminal="${TERMINAL:-st}"
 
 _topen() {
     case "$terminal" in
@@ -18,8 +18,10 @@ _topen() {
     esac
 }
 _ftopen() {
+    local w=120 h=36
     case "$terminal" in
-    kitty) "$terminal" --class float-term -o font_size=10 -o initial_window_width=120c -o initial_window_height=36c "$@" ;;
+    kitty) "$terminal" --class float-term -o font_size=10 -o initial_window_width=${w}c -o initial_window_height=${h}c "$@" ;;
+    st) "$terminal" -c float-term -g ${w}x${h} -s 14 -e "$@" ;;
     *) "$terminal" --class float-term -e "$@" ;;
     esac
 }
