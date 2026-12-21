@@ -41,6 +41,7 @@ CACHE_DIR = os.environ.get("DWM_TRAY_CACHE_DIR", "/tmp/dwm-status")
 SCREENCAST_PID_PATH = os.environ.get("DWM_TRAY_SCREENCAST_PID", "/tmp/screencaster_pid")
 LOCK_PATH = os.environ.get("DWM_TRAY_LOCK", "/tmp/dwm-status/tray.lock")
 ICON_SIZE = int(os.environ.get("DWM_TRAY_ICON_SIZE", "23"))
+BLINK_ENABLED = False  # 未读图标闪烁开关
 STATUSCMD = os.path.join(HERE, "dwm-statuscmd.sh")
 
 # 右键按下期间, 收到 ButtonPress 的 snixembed 持有指针的隐式 grab; 此时在本
@@ -140,7 +141,7 @@ def badge_text(n):
 
 def blink_payload(payload, on, bg):
     """闪烁相位: on=False 时整图标染成栏底色并隐藏角标 → 视觉消失。"""
-    if on or not payload.get("blink"):
+    if not BLINK_ENABLED or on or not payload.get("blink"):
         return payload
     return dict(payload, color=bg, badge="")
 

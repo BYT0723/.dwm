@@ -294,14 +294,18 @@ open(p, "w").write("0\n")
 eq("J4 mail 无未读 → 不 blink", dt.compute("mail", COLORS).get("blink"), False)
 os.environ["MOCK_DUNST"] = "0"
 eq("J5 notify 无未读 → 不 blink", dt.compute("notify", COLORS).get("blink"), False)
+eq("J6 闪烁开关默认关闭", dt.BLINK_ENABLED, False)
+dt.BLINK_ENABLED = True
 bp = dict(visible=True, color=COLORS["yellow"], badge="2", blink=True, tooltip="x")
-eq("J6 on 相位原样", dt.blink_payload(bp, True, COLORS["black"]), bp)
+eq("J7 on 相位原样", dt.blink_payload(bp, True, COLORS["black"]), bp)
 off = dt.blink_payload(bp, False, COLORS["black"])
-eq("J7 off 相位 → 背景色/无角标", (off["color"], off["badge"]), (COLORS["black"], ""))
+eq("J8 off 相位 → 背景色/无角标", (off["color"], off["badge"]), (COLORS["black"], ""))
 other = dict(visible=True, color=COLORS["blue"], badge="", blink=False, tooltip="y")
-eq("J8 非 blink 指示器 off 相位不受影响", dt.blink_payload(other, False, COLORS["black"]), other)
-check("J9 tick 用 500ms",
+eq("J9 非 blink 指示器 off 相位不受影响", dt.blink_payload(other, False, COLORS["black"]), other)
+check("J10 tick 用 500ms",
       "blink_payload(" in src and "GLib.timeout_add(500, tick)" in src)
+dt.BLINK_ENABLED = False
+eq("J11 开关关闭时 off 相位原样", dt.blink_payload(bp, False, COLORS["black"]), bp)
 
 print()
 print(f"{passed} passed, {fail} failed")
