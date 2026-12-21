@@ -138,6 +138,13 @@ def badge_text(n):
     return "99+" if n > 99 else str(n)
 
 
+def blink_payload(payload, on, bg):
+    """闪烁相位: on=False 时整图标染成栏底色并隐藏角标 → 视觉消失。"""
+    if on or not payload.get("blink"):
+        return payload
+    return dict(payload, color=bg, badge="")
+
+
 def read_kv(path):
     """`k=v` 每行 → dict; 文件缺失返回 None (区分“确认没有”与“没数据”)。"""
     try:
@@ -249,19 +256,19 @@ def compute(key, colors):
     if key == "mail":
         n = read_unread(os.path.join(CACHE_DIR, "mail-unread"))
         return dict(visible=bool(n), color=yellow, menu="mail", icon=ICON_SPECS["mail"],
-                    badge=badge_text(n),
+                    badge=badge_text(n), blink=bool(n),
                     tooltip=html.escape(f"Mail: {n} unread" if n else "Mail: no unread", quote=False))
 
     if key == "rss":
         n = read_unread(os.path.join(CACHE_DIR, "rss-unread"))
         return dict(visible=bool(n), color=yellow, menu="rss", icon=ICON_SPECS["rss"],
-                    badge=badge_text(n),
+                    badge=badge_text(n), blink=bool(n),
                     tooltip=html.escape(f"RSS: {n} unread" if n else "RSS: no unread", quote=False))
 
     if key == "notify":
         n = _dunst_count()
         return dict(visible=bool(n), color=yellow, menu="notify", icon=ICON_SPECS["notify"],
-                    badge=badge_text(n),
+                    badge=badge_text(n), blink=bool(n),
                     tooltip=html.escape(f"Notifications: {n or 0}", quote=False))
 
     if key == "proxy":
@@ -618,9 +625,12 @@ def main():
     items = {key: TrayItem(key) for key in ST}
     watcher_watch(list(items.values()))
 
+    blink_on = True
+
     def tick():
+        nonlocal blink_on
         for key, item in items.items():
-            payload = compute(key, colors)
+            payload = blink_payload(compute(key, colors), blink_on, colors["black"])
             if payload == item.last:
                 continue
             try:
@@ -628,10 +638,11 @@ def main():
             except Exception:  # 单个图标渲染/注册失败不能拖死整个 daemon
                 continue
             item.last = payload
+        blink_on = not blink_on
         return True
 
     tick()
-    GLib.timeout_add(1000, tick)
+    GLib.timeout_add(500, tick)
 
     loop = GLib.MainLoop()
     GLibUnix.signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, lambda: (loop.quit(), False)[1])

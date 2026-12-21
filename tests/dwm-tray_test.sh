@@ -282,6 +282,27 @@ for i, name in enumerate(names):
 legacy = dt.load_colors("dwm.col_color0: #999999\n")
 eq("I2 旧 dwm.col_* 键不再生效", legacy["black"], dt.DEFAULT_COLORS["black"])
 
+# ---------- J. 闪烁 (mail/rss/notify 未读 > 0 时整图标 yellow <-> bg) ----------
+print("J. blink")
+open(p, "w").write("2\n")
+eq("J1 mail 未读 > 0 → blink", dt.compute("mail", COLORS).get("blink"), True)
+open(os.path.join(tmp, "rss-unread"), "w").write("5\n")
+eq("J2 rss 未读 > 0 → blink", dt.compute("rss", COLORS).get("blink"), True)
+os.environ["MOCK_DUNST"] = "4"
+eq("J3 notify 未读 > 0 → blink", dt.compute("notify", COLORS).get("blink"), True)
+open(p, "w").write("0\n")
+eq("J4 mail 无未读 → 不 blink", dt.compute("mail", COLORS).get("blink"), False)
+os.environ["MOCK_DUNST"] = "0"
+eq("J5 notify 无未读 → 不 blink", dt.compute("notify", COLORS).get("blink"), False)
+bp = dict(visible=True, color=COLORS["yellow"], badge="2", blink=True, tooltip="x")
+eq("J6 on 相位原样", dt.blink_payload(bp, True, COLORS["black"]), bp)
+off = dt.blink_payload(bp, False, COLORS["black"])
+eq("J7 off 相位 → 背景色/无角标", (off["color"], off["badge"]), (COLORS["black"], ""))
+other = dict(visible=True, color=COLORS["blue"], badge="", blink=False, tooltip="y")
+eq("J8 非 blink 指示器 off 相位不受影响", dt.blink_payload(other, False, COLORS["black"]), other)
+check("J9 tick 用 500ms",
+      "blink_payload(" in src and "GLib.timeout_add(500, tick)" in src)
+
 print()
 print(f"{passed} passed, {fail} failed")
 sys.exit(0 if fail == 0 else 1)
