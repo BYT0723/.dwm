@@ -78,7 +78,7 @@ yt-dlp-wrapper|󰎆|YT-DLP Wrapper (downloader)|
 steam-workshop|󰉋|Steam Workshop|
 qrcode|󰐲|QR Code|
 media-transform|󰋩|Media Transform|
-ocr|󰈙|OCR|
+ocr|󰈙|OCR (Character Recognition)|
 touchpad||Touch Pad|toggle-raw:$WORK_DIR/tools/touchpad.sh status
 screencast|󰑊|Screencast (Recorder)|
 MODULES
