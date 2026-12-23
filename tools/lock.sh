@@ -2,7 +2,7 @@
 
 source "$(dirname "$0")/../utils/notify.sh"
 
-[ -z "$(command -v i3lock)" ] && system-notify critical "Tool Not Found" "please install i3lock-color and archlinux-wallpaper for aur" && exit 1
+[ -z "$(command -v i3lock)" ] && system-notify critical "Tool Not Found" "please build i3lock-color (https://github.com/BYT0723/i3lock-color) and install archlinux-wallpaper" && exit 1
 
 pgrep -x i3lock >/dev/null && exit 0
 

@@ -10,23 +10,21 @@
    ```bash
    git clone <repo> ~/.dwm
    ```
-2. 安装字体：见下方 §字体（Nerd Font + 中文 + `rofi/fonts/` 自带字体）。
-3. 安装依赖（见下方 §依赖，至少先装 T2）：
+2. 安装外部依赖与字体（见下方 §依赖 / §字体）：
    ```bash
-   sudo pacman -S rofi kitty dunst libnotify jq acpi alsa-utils brightnessctl ddcutil \
-     xss-lock picom xsettingsd xwallpaper flameshot xclip nsxiv xcolor \
-     ffmpeg slop mpv yad file xrandr autorandr wmctrl xdotool
-   yay -S i3lock-color rofi-emoji   # AUR
+   bash ~/.dwm/prepare.sh
    ```
-4. 接入 DWM 启动（`autostart.sh` 即入口，负责 picom/dunst/xsettingsd/壁纸/状态栏/主题 daemon）：
+   `prepare.sh` 检查并按需用 `pacman` 安装缺失的官方源包（含字体包），并把 `rofi/fonts/` 复制到 `${XDG_DATA_HOME:-~/.local/share}/fonts/` 后刷新字体缓存。自定义源码构建依赖 `i3lock-color`（GitHub `BYT0723/i3lock-color` fork，提供 `i3lock`）、`xwallpaper`、`snixembed`、`dwm`（需支持 SIGUSR1 重载）不在 pacman 源中，需自行编译放入 PATH；缺失时脚本会列出并非零退出。
+3. 接入 DWM 启动（`autostart.sh` 即入口，负责 picom/dunst/xsettingsd/壁纸/状态栏/主题 daemon）：
    - 在 `~/.xinitrc` / dwm 启动处加 `bash ~/.dwm/autostart.sh &`，或按需 source 其中片段。
    - 主题自动切换由 `tools/theme.sh auto` daemon 负责（`auto=false` 时自动退出）。
-5. 验证：`bash ~/.dwm/dwm-status.sh &` 后状态栏应出现；`bash ~/.dwm/dwm-launcher.sh apps` 应弹出 rofi。
+4. 验证：`bash ~/.dwm/dwm-status.sh &` 后状态栏应出现；`bash ~/.dwm/dwm-launcher.sh apps` 应弹出 rofi。
 
 ## Commands
 
 | 命令 | 说明 |
 | ---- | ---- |
+| `bash prepare.sh` | 检查并安装缺失的官方源依赖、复制 `rofi/fonts/` 并刷新字体缓存；检查自定义源码构建命令 |
 | `bash autostart.sh` | DWM 启动入口（合成器/通知/XSETTINGS/壁纸/状态栏/DPMS/主题 daemon） |
 | `bash dwm-launcher.sh {apps\|powermenu\|modules\|...}` | 快捷键分发 → rofi 菜单（横/竖屏自动选 powermenu type）；`apps [<type>-<style>]` 可指定启动器外观，如 `apps 1-2` |
 | `bash dwm-status.sh [reboot\|reboot-daemon\|reboot-refresh]` | 状态栏 daemon + 刷新循环（`xsetroot -name`） |
@@ -63,58 +61,87 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 
 - rofi 中的字体配置为 `JetBrains Mono Nerd Font` 以及 `Iosevka Nerd Font`，两个字体均可在 Arch 源中安装：`ttf-jetbrains-mono-nerd` 和 `ttf-iosevka-nerd`
 - 中文字体：`noto-fonts-cjk`（+ AUR 的 `noto-fonts-cjk-fontconfig` 可选）
-- 以及 `rofi/fonts` 中的字体，copy 到 `~/.local/share/fonts/` 中
+- 以及 `rofi/fonts` 中的字体，copy 到 `${XDG_DATA_HOME:-~/.local/share}/fonts/` 中
+- 以上字体包安装、`rofi/fonts` 复制与 `fc-cache -f` 刷新由 `prepare.sh` 完成
 
 ## 依赖
 
-### T1 — 系统自带 (coreutils/Xorg/base Arch)
+> 外部依赖由 `prepare.sh` 统一检查/安装：官方源包缺失时 `pacman -S`；源码构建依赖 `i3lock-color`（GitHub `BYT0723/i3lock-color` fork，命令 `i3lock`）、`xwallpaper`、`snixembed`、`dwm` 需自行编译放入 PATH，脚本只检查命令存在。可选依赖缺失时对应功能/托盘项跳过或降级。
 
-`bash` `awk` `sed` `grep` `find` `sort` `cut` `tr` `date` `sleep` `pgrep` `pkill` `cat` `echo` `printf` `md5sum` `xset` `xsetroot` `xrdb` `systemctl` `bc` `curl`
+### T1 — Arch base (系统自带)
 
-### T2 — 必须安装 (缺失会导致脚本直接失败)
+`bash` `awk` `sed` `grep` `find` `sort` `cut` `tr` `date` `sleep` `pgrep` `pkill` `cat` `echo` `printf` `md5sum` `timeout` `flock` `uuidgen` `systemctl` (`procps-ng`/`util-linux`/`coreutils`/`systemd`; `prepare.sh` 也会检查缺失的 `procps-ng`)
+
+### T2 — 官方源 (`prepare.sh` 默认安装)
 
 | 包名 | 用途 | 使用位置 |
 | ---- | ---- | -------- |
+| `bc` | 亮度百分比计算 | tools/brightness.sh |
+| `curl` | HTTP API / 下载 | dwm-status-tools.sh / utils/{weather,vpsbandwidth}.sh / tools/theme.sh / yt-dlp.sh |
 | `rofi` | 应用启动器 / dmenu | dwm-launcher.sh / rofi/scripts/* / powermenu |
 | `kitty` | 默认终端模拟器 | dwm-launcher.sh / dwm-statuscmd.sh / wallpaper.sh / media-transform.sh (yazi 选择器) |
-| `dunst` `libnotify` | 通知守护进程 / 接口 | 全部脚本 (system-notify) |
+| `dunst` `libnotify` | 通知守护进程 / `notify-send` | 全部脚本 (system-notify) / notification.sh |
 | `jq` | JSON 解析 | dwm-status-tools.sh / weather.sh / screencast.sh / theme.sh / wallpaper.sh / sing-box.sh / media-scraping.sh / notification.sh / quicklinks-mode.sh |
+| `file` | MIME / 文件类型校验 | quicklinks-mode.sh (favicon 下载校验) / mpd.sh（封面校验） |
 | `acpi` | 电池状态 | dwm-status-tools.sh / dwm-statuscmd.sh |
-| `alsa-utils` | 音量控制 (amixer) | volume.sh / dwm-status-tools.sh |
+| `alsa-utils` | 音量控制 (`amixer`) | volume.sh / dwm-status-tools.sh |
+| `libpulse` | PulseAudio 工具 (`pactl`/`parec`) | lock.sh (按 sink 静音) / screen.sh (音频检测) / tools/screencast.sh |
 | `brightnessctl` | 笔记本内屏背光 (eDP) | brightness.sh / monitor-brightness.sh / theme.sh |
 | `ddcutil` | 外接显示器 DDC 亮度 (`setvcp 10`) | monitor-brightness.sh / theme.sh（过渡插值每轮调用） |
-| `setxkbmap` | 键盘布局 | keyboard.sh / autostart.sh |
+| `xorg-setxkbmap` (`setxkbmap`) | 键盘布局 | keyboard.sh / autostart.sh |
+| `xorg-xset` (`xset`) | 屏保 / DPMS / 键盘速率 | screen.sh / lock.sh / keyboard.sh |
+| `xorg-xsetroot` (`xsetroot`) | 状态栏文本写入 (`-name`) | dwm-status.sh / dwm-status-tools.sh |
+| `xorg-xrdb` (`xrdb`) | 主题调色板加载 / dwm 重读 | tools/theme.sh / dwm SIGUSR1 重载 |
+| `xorg-xrandr` (`xrandr`) | 多显示器布局 / 亮度接口探测 | monitor-conf.sh / wallpaper.sh / screencast.sh / utils/monitor.sh |
 | `xdotool` | X11 自动化 | screenshot.sh / screencast.sh / utils/monitor.sh / dwm-launcher.sh |
 | `wmctrl` | rofi 窗口切换 (`window-command`) | rofi/config.rasi |
 | `xss-lock` | 空闲/挂起锁屏事件源 (MIT-SCREEN-SAVER + logind) | screen.sh |
 | `picom` | 窗口合成器 | autostart.sh |
-| `xsettingsd` | XSETTINGS 广播 (GTK 主题/字体) | autostart.sh / theme.sh (set_gtk_theme) |
-| `dconf` | gsettings (portal color-scheme) | theme.sh (Firefox content 亮暗跟随) |
-| `xwallpaper` | 壁纸渲染 (图片/视频/网页, client+daemon IPC) | wallpaper-lib.sh / wallpaper-render.sh / autostart.sh |
+| `xsettingsd` | XSETTINGS 广播 (GTK 主题/字体/光标) | autostart.sh / theme.sh (set_gtk_theme) |
+| `dconf` `glib2` (`gsettings`) | gsettings (portal color-scheme / 光标 / 图标主题) | theme.sh (Firefox content 亮暗跟随) |
+| `autorandr` | 开机显示器布局自动应用（autostart 有命令才调用） | autostart.sh |
+| `archlinux-wallpaper` | 锁屏壁纸源 (`/usr/share/backgrounds/archlinux/`) | tools/lock.sh |
 | `flameshot` | 截图 | tools/screenshot.sh |
-| `xclip` | 剪贴板 | tools/screenshot.sh / color-picker.sh / yt-dlp-wrapper.sh / media-transform.sh (--clipboard) |
-| `imagemagick` (`magick`) | 图片镜像/旋转 (flip/rotate 90°/180°/270° 顺时针) | tools/media-transform.sh |
+| `xclip` | 剪贴板 | tools/screenshot.sh / color-picker.sh / media-transform.sh / yt-dlp-wrapper.sh / quicklinks-mode.sh |
+| `imagemagick` (`magick`) | 图片镜像/旋转 / OCR 预处理 | tools/media-transform.sh / tools/ocr.sh |
 | `nsxiv` | 截图预览 / 图片查看 | tools/screenshot.sh |
 | `xcolor` | 屏幕取色 | tools/color-picker.sh / module.sh |
-| `ffmpeg` `ffprobe` | 屏幕录制 / 视频处理 / 壁纸旋转检测 | tools/screencast.sh / yt-dlp.sh / wallpaper-lib.sh |
+| `ffmpeg` (`ffmpeg`/`ffprobe`) | 屏幕录制 / 视频处理 / 壁纸旋转检测 | tools/screencast.sh / yt-dlp.sh / wallpaper-lib.sh / screen.sh |
 | `slop` | 区域选择 | tools/screencast.sh |
 | `mpv` | 视频壁纸旋转预览 / 随机播放 | wallpaper-lib.sh (preview_rotation) / random_file.sh |
-| `yad` / `zenity` | 表单对话框 | utils/form.sh (quicklinks 表单录入, yad 优先)；主题亮度滑块（FIFO+后台 pid 实时预览，DDC 防积压） |
+| `yad`（`zenity` 可选回退） | 表单/对话框/滑块 | utils/form.sh (quicklinks 表单录入, yad 优先)；theme.sh 亮度滑块；mpd.sh 音量滑块 |
+| `rofi-emoji` | Emoji 选择器 | rofi/scripts/emoji.sh |
 | `gettext` (`envsubst`) | 路径变量展开 | wallpaper-lib.sh (expand_path) |
-| `file` | MIME 校验 | quicklinks-mode.sh (favicon 下载校验) / mpd.sh（封面校验） |
-| `xrandr` | 多显示器布局 | monitor-conf.sh / wallpaper.sh / screencast.sh / utils/monitor.sh |
+| `sqlite` (`sqlite3`) | Firefox 历史/书签查询、Cookie 读取 | quicklinks-mode.sh / utils/vpsbandwidth.sh |
+| `xdg-utils` (`xdg-open`/`xdg-mime`/`xdg-settings`) | 打开链接/文件、查询默认应用 | 多个脚本 / quicklinks-mode.sh / rofi/scripts/qrcode.sh |
+| `xdg-dbus-proxy` | osdlyrics MPRIS2 过滤代理 | rofi/scripts/mpd.sh |
+| `python` `python-gobject` `python-cairo` `gtk3` `librsvg` | `dwm-tray.py` 运行时 (PyGObject / Gio / GLib / Gtk3 / GdkPixbuf / Pango / PangoCairo / Rsvg / Cairo) | dwm-tray.py / autostart.sh |
+| `ttf-jetbrains-mono-nerd` `ttf-iosevka-nerd` `noto-fonts-cjk` `fontconfig` | rofi 字体 / 中文显示 / 字体缓存 | rofi 配置 / `prepare.sh` (§字体) |
 
-### T3 — AUR / GitHub (不在官方源)
+### T3 — 源码构建 (不在官方源)
 
-| 包名 | 来源 | 使用位置 |
+| 依赖 | 来源 | 使用位置 |
 | ---- | ---- | -------- |
-| `i3lock-color` | AUR | lock.sh (锁屏) |
-| `rofi-emoji` | AUR | rofi/scripts/emoji.sh |
+| `i3lock-color` (`i3lock`) | GitHub `BYT0723/i3lock-color` 源码构建（二改 fork） | tools/lock.sh (锁屏)；`prepare.sh` 仅检查 `i3lock` 命令存在，不安装官方 `i3lock`/AUR |
+| `xwallpaper` (`xwallpaperd`) | 自定义源码构建，放入 PATH | 壁纸渲染 (client+daemon IPC)：wallpaper-lib.sh / wallpaper-render.sh / autostart.sh；`prepare.sh` 检测命令存在 |
+| `snixembed` | 自定义源码构建，放入 PATH | SNI → XEmbed 托盘桥：autostart.sh / theme.sh / dwm-tray.py；`prepare.sh` 检测命令存在 |
+| `dwm` | 自定义源码构建（需实现 SIGUSR1 主题重载，见 `tests/usr1-reload-check.sh`） | 窗口管理器 / 状态托盘 / 主题重载；`prepare.sh` 检测命令存在 |
 
-### T4 — 可选 (缺失时有条件跳过)
+> `prepare.sh` 只检测上述命令是否在 PATH，不负责源码构建与安装。`noto-fonts-cjk-fontconfig` 为可选 AUR 字体别名包（非必须）。
 
-`mpc`/`mpd` `networkmanager`/`nm-applet` `fcitx5-im` `lxsession`/`lxpolkit` `udiskie` `bluez`/`bluetoothctl` `newsboat` `yt-dlp` `yazi` `cal`/`ccal` `st` `easyeffects`(默认注释) `conky` `sing-box` `scrcpy`/`android-tools` `autorandr` `snixembed` `wireless-tools`(`iwgetid`, 状态栏 wifi 名称)
+### T4 — 可选 (缺失时对应功能/托盘项跳过或降级)
 
+| 功能 | 可选包/命令 |
+| ---- | ----------- |
+| 托盘 / 自启动组件 | `polkit-gnome` (`polkit-gnome-authentication-agent-1`)、`batsignal`、`mate-power-manager`、`network-manager-applet` (`nm-applet`)、`blueman` (`blueman-applet`)、`pasystray`、`udiskie`、`fcitx5`、`easyeffects`、`conky` |
+| 音乐 | `mpd`、`mpc`、`mpdris2-rs`、`osdlyrics` |
+| 网络 / 代理 | `networkmanager` (`nmcli`)、`sing-box`、`dae` |
+| 文件 / 媒体 / 投屏 | `yazi`、`yt-dlp`、`scrcpy`、`android-tools` (`adb`)、`docker`、`docker-compose`、`newsboat`、`ccal`、`st`、`rsync` |
+| 剪贴板 / 输入辅助 | `xsel`、`wl-clipboard` (`wl-paste`)、`xorg-xev` (`xev`)、`zenity` (yad 回退)、`xf86-input-synaptics` (`synclient`)、`wireless-tools` (`iwgetid`) |
+| 面板/状态栏附加 | `kvantum` (`kvantummanager`)、`htop`、`btop`、`speedtest`、`rmpc`、`ncpamixer`、`lazydocker`、`kitten`、`lolcat`、`cowsay`、`boxes` |
+| 二维码 / OCR | `qrencode`、`zbar` (`zbarimg`)、`tesseract` (+ `tesseract-data-chi_sim`/`tesseract-data-eng`)、`rapidocr_onnxruntime` (`uv tool install rapidocr-onnxruntime`)、`maim` |
+| 安全扫描 / 快照 | `clamav` (`clamscan`/`freshclam`，`tools/security-scan.sh install` 配 systemd timer)、`libcap` (`getcap`)、`snapper` |
+| Steam 工坊 | `steamcmd`、`aurelia` |
 ---
 
 ## 脚本列表
@@ -124,6 +151,7 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 | 脚本 | 功能 | 依赖 |
 | ---- | ---- | ---- |
 | `autostart.sh` | DWM 启动入口 | picom / xsettingsd / dunst / xwallpaper / conky |
+| `prepare.sh` | 检查/安装外部依赖并复制自带字体 | pacman / sudo / install / fc-cache / dwm / xwallpaper / snixembed / i3lock |
 | `dwm-launcher.sh` | 快捷键分发 → rofi 菜单 | rofi / kitty / utils/monitor.sh |
 | `dwm-status.sh` | 状态栏刷新器 (daemon+refresh) | (sources dwm-status-tools.sh) |
 | `dwm-status-tools.sh` | 状态栏数据源 + 守护进程 | acpi / alsa-utils / jq / mpc / curl |
@@ -225,6 +253,7 @@ DWM 启动 → autostart.sh ─┬─ picom / dunst / xsettingsd / snixembed / l
 ## 测试
 
 ```bash
+bash tests/prepare_test.sh                      # prepare.sh: 缺包检查/安装清单/自定义依赖 (i3lock等)/字体复制
 bash tests/theme_test.sh                        # auto daemon：挂起纠正 / 锁屏阻塞 / 缓存缺失短重试
 bash tests/theme-brightness_test.sh             # 亮度插值纯函数 + apply_transition_brightness 集成
 bash tests/monitor-brightness_test.sh           # DDC bus 解析（含 DP Invalid 回退）+ DDC 滑块防积压
@@ -251,7 +280,8 @@ bash tests/rofi-media-transform_test.sh         # rofi 菜单: 剪贴板探测/�
 
 > Tips
 >
-> - `i3lock-color` 需要配合 `archlinux-wallpaper` AUR 包提供锁屏壁纸源 (`/usr/share/backgrounds/archlinux/`)。
+> - `i3lock-color` 是 GitHub `BYT0723/i3lock-color` fork 的源码构建依赖（命令 `i3lock`，不走 AUR），需要配合 `archlinux-wallpaper` (官方源) 提供锁屏壁纸源 (`/usr/share/backgrounds/archlinux/`)；`prepare.sh` 会安装 `archlinux-wallpaper` 并检查 `i3lock` 命令。
+> - `i3lock-color`、`xwallpaper`、`snixembed`、`dwm` 是自定义源码构建依赖（非 pacman 包），仓库不包含构建脚本；`prepare.sh` 只检查它们是否在 PATH。
 > - 截图使用 flameshot (`tools/screenshot.sh`)，预览查看器为 nsxiv。
 > - 常见坑（rofi script mode 属性分隔、锁屏 standby 后亮屏、主题/壁纸闪烁等）的根因与修法见 [AGENTS.md §已知问题](./AGENTS.md#已知问题)。
 

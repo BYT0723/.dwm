@@ -16,6 +16,7 @@
 ## Source 依赖图
 
 ```
+prepare.sh ──requires──► pacman, sudo (非 root 安装官方源缺失包), install, fc-cache (rofi/fonts → ${XDG_DATA_HOME:-~/.local/share}/fonts); ──checks──► dwm, xwallpaper, snixembed, i3lock (自定义源码构建命令需在 PATH, 缺则列出并最终非零退出; i3lock 来自 GitHub BYT0723/i3lock-color fork, 不安装官方 i3lock/AUR); ──测试──► tests/prepare_test.sh
 dwm-launcher.sh ──sources──► utils/monitor.sh
 dwm-status.sh ──sources──► dwm-status-tools.sh ──sources──► dwm-status-print.sh
                                                            utils/weather.sh
@@ -87,6 +88,15 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 ```
 
 ## 函数定义与调用关系
+
+### prepare.sh（顶层线性脚本, 无函数）
+
+| 步骤 | 说明 |
+| ---- | ---- |
+| 官方包 | `REQUIRED_PKGS` 静态清单（系统工具 / X11 / 通知音频亮度 / 媒体表单 / dwm-tray.py Python 栈 / 字体）；逐包 `pacman -Q`, 缺才走 `sudo pacman -S --needed --noconfirm`（root 直接 `pacman`） |
+| 字体 | `rofi/fonts/*` 经 `install -m 0644` 复制到 `${XDG_DATA_HOME:-$HOME/.local/share}/fonts/`，有 `fc-cache` 则 `fc-cache -f` 刷新 |
+| 自定义依赖 | 检查 `dwm`/`xwallpaper`/`snixembed`/`i3lock` 是否在 PATH；缺失则列出命令并最终非零退出（`i3lock` 对应 GitHub `BYT0723/i3lock-color` fork，不装 AUR/官方 i3lock）。README T4 可选依赖不自动安装 |
+| 测试 | `tests/prepare_test.sh`（mock pacman/sudo/fc-cache/paru/yay + 隔离 PATH，不触碰宿主机包管理器；即使 paru/yay 在 PATH 也断言不调用） |
 
 ### dwm-status-print.sh
 
@@ -813,6 +823,16 @@ dwm 窗口 open/close
       → trigger 命中 → handler (耗时的一律后台 &, 如 update_mail 刷 mail-unread)
 ```
 
+### 环境准备链路
+
+```
+bash prepare.sh
+  ├─ pacman -Q <REQUIRED_PKGS...> → 缺失列表
+  │    └─ 非空: sudo pacman -S --needed --noconfirm <缺失...> (root 直接 pacman)
+  ├─ install rofi/fonts/* → ${XDG_DATA_HOME:-$HOME/.local/share}/fonts/ + fc-cache -f
+  └─ 校验 dwm / xwallpaper / snixembed / i3lock 在 PATH (缺则报错, exit 1)
+```
+
 ### 启动链路
 
 ```
@@ -1179,6 +1199,13 @@ calendar-lunar|󰃚|Lunar Calendar|
 - **通知按用户要求全部进 history**: 干净结果也用 `system-notify normal` (不是 `info-notify`), 方便后台任务事后在 dunst 历史里确认跑过。
 - **安装路径假设 `~/.dwm`**: unit 的 `ExecStart=%h/.dwm/tools/security-scan.sh run`; `install` 用 `readlink -f "$DWM_DIR"` 对比 `~/.dwm`, 从 worktree 直接安装会被拒绝。
 - **不自动处置**: 只报告/通知, 不删除、不隔离、不改权限; 单实例靠 `flock`, 手动 `run` 与 timer 重叠时后者静默退出。
+
+### 环境准备（prepare.sh）
+
+- **依赖审计修正**: `setxkbmap`/`xrandr`/`xset`/`xsetroot`/`xrdb` 的 Arch 包名是 `xorg-setxkbmap`/`xorg-xrandr`/`xorg-xset`/`xorg-xsetroot`/`xorg-xrdb`；`gsettings` 来自 `glib2`（`dconf` 只提供 `dconf`）；`dwm-tray.py` 需 `python` + `python-gobject` + `python-cairo` + `gtk3` + `librsvg`；`pactl`/`parec` 来自 `libpulse`；`sqlite3` 来自 `sqlite`；`file`/`gettext`/`curl`/`bc` 已在 T2 列出。
+- **官方源 / 源码构建区分**: `rofi-emoji` 与 `archlinux-wallpaper` 在官方源；`i3lock-color` 不是 AUR 包，而是用户二改的 GitHub 仓库 `BYT0723/i3lock-color`（本地 `~/Workspace/Github/i3lock-color`，构建出命令 `i3lock`；见 tools/lock.sh 注释）。`i3lock-color`、`xwallpaper`（`BYT0723/xwallpaper`）、`snixembed`、`dwm`（`BYT0723/dwm`）均属自定义源码构建，仓库没有构建脚本，只在 PATH 中检查命令存在；`prepare.sh` 绝不把它们传给 pacman，也不调用 `paru`/`yay`/AUR。手工构建的 `/usr/bin/i3lock` 视为已满足。
+- **字体复制**: `prepare.sh` 每次运行都会覆盖复制 `rofi/fonts/*` 到用户字体目录并 `fc-cache -f`（不做内容 hash 比较）；字体包随官方包列表安装。`noto-fonts-cjk-fontconfig` 仍是可选 AUR 包，不默认安装。
+- **不自动安装可选依赖**: README §T4 的托盘/音乐/投屏/二维码/OCR/安全扫描等可选包不进入默认安装清单；`prepare.sh` 只负责默认核心依赖与字体。测试 `tests/prepare_test.sh`（隔离 PATH，防止宿主机真实 `i3lock`/`paru`/`dwm` 干扰；mock paru/yay 留在 PATH 断言不被调用）。
 
 ## 编码准则
 
