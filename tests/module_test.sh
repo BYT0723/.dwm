@@ -204,5 +204,27 @@ handle_ocr'
 out=$(run_scenario "" "$h_dispatch")
 check "H5 分派到 rofi/scripts/ocr.sh" '[[ "$out" == */rofi/scripts/ocr.sh ]]'
 
+# ---------------- I: Keystroke 入口 ----------------
+
+out=$(run_scenario "" 'printf %s "${MODULE_LABEL[keystroke]:-}"')
+check "I1 标签为 Keystroke" '[[ "$out" == "Keystroke" ]]'
+
+out=$(run_scenario "" 'printf %s "${MODULE_ICON[keystroke]:-}"')
+check "I2 图标为 󰌌" '[[ "$out" == 󰌌 ]]'
+
+out=$(run_scenario "" 'printf %s "${MODULE_STATUS[keystroke]:-}"')
+check "I3 无开关状态" '[[ -z "$out" ]]'
+
+out=$(run_scenario "" 'declare -F handle_keystroke')
+check "I4 handle_keystroke 存在" '[[ -n "$out" ]]'
+
+i_dispatch='_src=$(declare -f handle_keystroke)
+_src=${_src//\/bin\/bash/mock_run}
+eval "$_src"
+mock_run() { printf "RUN:%s\n" "$1"; }
+handle_keystroke'
+out=$(run_scenario "" "$i_dispatch")
+check "I5 分派到 rofi/scripts/mechsim.sh" '[[ "$out" == */rofi/scripts/mechsim.sh ]]'
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

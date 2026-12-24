@@ -80,6 +80,7 @@ qrcode|󰐲|QR Code|
 media-transform|󰋩|Media Transform|
 ocr|󰈙|OCR (Character Recognition)|
 touchpad||Touch Pad|toggle-raw:$WORK_DIR/tools/touchpad.sh status
+keystroke|󰌌|Keystroke|
 screencast|󰑊|Screencast (Recorder)|
 MODULES
 
@@ -143,6 +144,7 @@ handle_theme() { /bin/bash $ROFI_DIR/scripts/theme.sh; }
 handle_xcolor() { /bin/bash $WORK_DIR/tools/color-picker.sh; }
 handle_wallpaper() { /bin/bash $ROFI_DIR/scripts/wallpaper.sh; }
 handle_touchpad() { /bin/bash $WORK_DIR/tools/touchpad.sh toggle; }
+handle_keystroke() { /bin/bash "$ROFI_DIR/scripts/mechsim.sh"; }
 handle_screencast() { /bin/bash $WORK_DIR/dwm-launcher.sh screencast; }
 
 handle_audio_output() {

@@ -80,6 +80,7 @@ rofi/scripts/theme.sh──sources──► rofi/scripts/lib-module.sh, rofi/scr
 rofi/scripts/qrcode.sh──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, utils/notify.sh; ──requires──► yad, xclip, xdg-mime/xdg-open; ──calls──► tools/qrcode.sh (generate/scan/clip-kind/clip-text/dir)
 rofi/scripts/media-transform.sh──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, utils/notify.sh; ──requires──► magick, xclip (探测剪贴板是否含图片 + CLI --clipboard), yazi (chooser via `$TERMINAL`/默认 kitty，回退 yad --file), xdg-open (成功后打开输出图片); ──calls──► tools/media-transform.sh (flip h/v, rotate 90/180/270 顺时针；--clipboard)
 rofi/scripts/ocr.sh──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, utils/notify.sh; ──requires──► maim (屏幕选区), yad (结果查看/复制按钮，缺失回退自动复制), xclip (探测剪贴板是否含图片 + 复制识别文本); ──calls──► tools/ocr.sh (文件/--clipboard；引擎缺失时由 CLI 报错); 启动入口: 剪贴板含图片 → 显示 rofi 菜单 (clipboard/select)，否则跳过菜单直接 `maim -s` 选区
+rofi/scripts/mechsim.sh──sources──► rofi/scripts/lib-module.sh, rofi/scripts/util.sh, utils/notify.sh; ──requires──► mechsim (/usr/bin ELF; toggle/packs/pack/vol/status 用户态), yad (volume `--scale` 确认后单次写入 + `--file` 选本地 zip), yazi (经 `$TERMINAL`/默认 kitty，回退 yad --file 选 zip), curl (mechvibes 链接下载 zip), pkexec (install/remove 提权写系统音频包目录, 经 polkit agent), mktemp; ◄──called by── rofi/scripts/module.sh (Keystroke → handle_keystroke)
 rofi/scripts/dunst-menu.sh──sources──► 无外部脚本 (dunst 的 dmenu 实现: stdin action/URL 行 → rofi applets/type-2/style-2 → stdout 原始行, `-format i` 序号回映射); ──invoked by── dunst (dunstrc `dmenu = ~/.dwm/rofi/scripts/dunst-menu.sh`)
 
 # 死代码 (未被任何脚本 source)
@@ -175,7 +176,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 分类原则: "下载中 / 已复制 / 已切换 / 无数据 / 校验失败提示" 用 low 或 `info-notify`; "下载完成 / 已保存 / 失败 / 工具缺失 / 阈值告警" 用 `system-notify`。新增通知按此选函数, 否则会污染 `dunstctl count history` (托盘角标) 与历史菜单 (`rofi/scripts/notification.sh`)。回归测试 `tests/notify_test.sh`。
 
 被以下脚本调用:
-`brightness.sh` `calendar.sh` `keyboard.sh` `lock.sh` `volume.sh` `dwm-status-tools.sh` `dwm-statuscmd.sh` `sing-box.sh` `dae.sh` `wallpaper.sh` `tools/theme.sh` `yt-dlp-wrapper.sh` `scrcpy.sh` (tool-notify) `quicklinks-mode.sh` (tool-notify) `qrcode.sh` (system/info-notify) `media-transform.sh` (rofi wrapper system-notify) `ocr.sh` (system/info-notify) `tools/security-scan.sh`
+`brightness.sh` `calendar.sh` `keyboard.sh` `lock.sh` `volume.sh` `dwm-status-tools.sh` `dwm-statuscmd.sh` `sing-box.sh` `dae.sh` `wallpaper.sh` `tools/theme.sh` `yt-dlp-wrapper.sh` `scrcpy.sh` (tool-notify) `quicklinks-mode.sh` (tool-notify) `qrcode.sh` (system/info-notify) `media-transform.sh` (rofi wrapper system-notify) `ocr.sh` (system/info-notify) `mechsim.sh` (system/info-notify) `tools/security-scan.sh`
 
 ### utils/monitor.sh
 
@@ -355,6 +356,7 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `handle_xcolor()`         | module.sh (Color Picker → xcolor + xclip + dunstify)        |
 | `handle_wallpaper()`      | module.sh (Wallpaper → rofi/scripts/wallpaper.sh)           |
 | `handle_touchpad()`       | module.sh (Touch Pad → tools/touchpad.sh toggle)            |
+| `handle_keystroke()` | module.sh (Keystroke → rofi/scripts/mechsim.sh) |
 
 ### tools/touchpad.sh
 
@@ -449,6 +451,26 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 | `file_flow()` | 顶层文件输入 — 校验存在且为普通文件 → `ocr_image` |
 | `clipboard_flow()` | 顶层 `--clipboard` — 读 TARGETS 优先 `image/png` 否则首个 `image/*`，无图 stderr + exit 2；`mktemp --suffix` 捕获图片（`-s` 非空），`ocr_image`；默认语言 `chi_sim+eng` |
 
+### rofi/scripts/mechsim.sh (Keystroke 子菜单, 5 入口)
+
+| 函数 | 调用者 / 说明 |
+| ---- | ------------- |
+| `_notify()` / `_info()` | system-notify / info-notify 包装 (标题 `Keystroke`) |
+| `_require_mechsim()` | 所有 handler — `command -v "$MECHSIM_CMD"` 缺失 critical 通知 |
+| `_mechsim()` | 各 handler — 运行 `$MECHSIM_CMD <args>` 并捕获 stderr; 失败 critical 通知, 成功透传 stdout 返回 0 |
+| `_mechsim_root()` | handle_install / handle_remove — `$PKEXEC "$(command -v "$MECHSIM_CMD")" <args>` 提权 (install 写 `/usr/share/mechsim/audio` 需 root); 失败 critical 通知 |
+| `_download_pack()` | handle_install — 校验 `mechvibes://install/(mv-[0-9a-fA-F]{32})` → curl `https://mechvibes.com/api/sound-packs/<id>/download` 下载到临时 `.zip` (失败/空文件 critical, 清理临时文件) → stdout 输出路径 |
+| `_load_packs()` | _choose_pack — 解析 `mechsim packs` (`  * NAME` 当前选中) 到 PACK_NAMES/PACK_ROWS/PACK_CURRENT |
+| `_choose_pack()` | handle_select_pack / handle_remove — module_sub_rofi 选包写回 dest 变量 (空列表 info, 取消静默) |
+| `_pick_zip()` | handle_install — 输入为空时终端+yazi `--chooser-file` 优先, 回退 yad `--file` (zip filter), 都不可用 critical; 起始 `~/Downloads` 回退 `$HOME` |
+| `handle_toggle()` | 注册表 `toggle` (status `toggle:mechsim`) — `mechsim toggle` (成功通知由 mechsim 自己发) |
+| `handle_volume()` | 注册表 `volume` — `mechsim vol` 读当前值 → yad `--scale` 滑块 (无 `--print-partial`，不实时调用) → OK 取最终值单次 `mechsim vol N` (取消无操作/回滚，同值跳过，保留会话总线让 mechsim 通知)；越界/非数字 info; 不可用 info / 缺 yad critical |
+| `handle_select_pack()` | 注册表 `select-pack` — 列出并标记当前包 → 选非当前包 → `mechsim pack NAME` |
+| `handle_install()` | 注册表 `install` — module_input 粘贴 mechvibes 链接 (或本地 zip 路径; 空则 `_pick_zip`); 链接经 `_download_pack` 下载后跳过名称输入, 本地 zip 问可选名称; 经 `_mechsim_root install ZIP` (pkexec 提权) 安装; 临时 zip 无论成败清理; 成功 system-notify normal |
+| `handle_remove()` | 注册表 `remove` — `_choose_pack "Remove Pack"` → module_confirm → `_mechsim_root remove NAME` → 成功 system-notify normal |
+
+> 测试缝: `MECHSIM_NO_DISPATCH=1` 跳过 module_loop。环境变量覆盖: `MECHSIM_CMD` (默认 mechsim) / `PKEXEC` / `YAD` / `YAZI_CMD` / `TERMINAL` (默认 kitty) / `CURL_CMD` (默认 curl)。回归测试 `tests/rofi-mechsim_test.sh`
+
 ### rofi/scripts/lib-module.sh
 
 外部 theme-str 数组 (追加在内置 `-theme-str` 之后、`-theme` 之前, 覆盖 rasi 定义, 可选不设):
@@ -456,12 +478,12 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 
 | 函数                  | 调用者                                                                                                                                                                                                                                                                                               |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `module_parse()`      | module.sh, media-transform.sh, ocr.sh, sddm.sh, screenshot.sh, media-scraping.sh, screencast.sh, theme.sh, yt-dlp-wrapper.sh, wallpaper.sh, scrcpy.sh, mpd.sh (读取注册表)                                                                                                                                                                          |
-| `module_loop()`       | module.sh, media-transform.sh, ocr.sh, sddm.sh, screenshot.sh, media-scraping.sh, screencast.sh, scrcpy.sh, wallpaper.sh (while 循环持续调用, ESC 退出), theme.sh, yt-dlp-wrapper.sh (主循环, 唯一入口) |
-| `module_sub_rofi()`   | media-transform.sh (_choose_input 输入来源子菜单), module.sh (handle_network, handle_bluetooth, handle_audio_output 的子菜单), sddm.sh (handle_set_theme, handle_set_config 的子菜单), scrcpy.sh (handle_lan_scan 的子菜单), wallpaper.sh (monitor_selection / handle_group / handle_property 的子菜单), sing-box.sh (主菜单), yt-dlp-wrapper.sh (格式/清晰度子菜单); 第三参可选 ellipsize 模式 `start\|middle\|end` (默认不传, rofi 默认 end), 长行截断时用 middle 可保留右侧 value |
-| `module_input()`      | yt-dlp-wrapper.sh (URL 输入框), wallpaper.sh (handle_group 组名输入), scrcpy.sh (handle_wireless_connect/pair 地址+码输入, handle_lan_scan 配对码输入经 _pair_with_addr)                                                                                                                                                                 |
-| `module_multi_rofi()` | wallpaper.sh (handle_group 组成员多选)                                                                                                                                                                                                                                                               |
-| `module_confirm()`   | quicklinks-mode.sh (_delete_link Alt+3 删除确认) |
+| `module_parse()`      | module.sh, media-transform.sh, mechsim.sh, ocr.sh, sddm.sh, screenshot.sh, media-scraping.sh, screencast.sh, theme.sh, yt-dlp-wrapper.sh, wallpaper.sh, scrcpy.sh, mpd.sh (读取注册表) |
+| `module_loop()`       | module.sh, media-transform.sh, mechsim.sh, ocr.sh, sddm.sh, screenshot.sh, media-scraping.sh, screencast.sh, scrcpy.sh, wallpaper.sh (while 循环持续调用, ESC 退出), theme.sh, yt-dlp-wrapper.sh (主循环, 唯一入口) |
+| `module_sub_rofi()`   | media-transform.sh (_choose_input 输入来源子菜单), mechsim.sh (_choose_pack 音效包选择), module.sh (handle_network, handle_bluetooth, handle_audio_output 的子菜单), sddm.sh (handle_set_theme, handle_set_config 的子菜单), scrcpy.sh (handle_lan_scan 的子菜单), wallpaper.sh (monitor_selection / handle_group / handle_property 的子菜单), sing-box.sh (主菜单), yt-dlp-wrapper.sh (格式/清晰度子菜单); 第三参可选 ellipsize 模式 `start\|middle\|end` (默认不传, rofi 默认 end), 长行截断时用 middle 可保留右侧 value |
+| `module_input()`      | mechsim.sh (handle_install 链接/本地 zip 路径与可选包名输入), yt-dlp-wrapper.sh (URL 输入框), wallpaper.sh (handle_group 组名输入), scrcpy.sh (handle_wireless_connect/pair 地址+码输入, handle_lan_scan 配对码输入经 _pair_with_addr) |
+| `module_multi_rofi()` | wallpaper.sh (handle_group 组成员多选) |
+| `module_confirm()`   | quicklinks-mode.sh (_delete_link Alt+3 删除确认), mechsim.sh (handle_remove 删除音效包确认) |
 
 ### tools/security-scan.sh (CLI + `systemd/user` timer)
 
@@ -924,6 +946,7 @@ dwm-launcher.sh (快捷键)
     → rofi/scripts/qrcode.sh (QR Code，由 module.sh handle_qrcode 调用)
     → rofi/scripts/media-transform.sh (Media Transform，由 module.sh handle_media_transform 调用)
     → rofi/scripts/ocr.sh (OCR，由 module.sh handle_ocr 调用)
+    → rofi/scripts/mechsim.sh (Keystroke，由 module.sh handle_keystroke 调用)
     → rofi/scripts/wallpaper.sh (壁纸管理，由 module.sh handle_wallpaper 调用)
     → tools/touchpad.sh toggle (触控板开关，由 module.sh handle_touchpad 调用)
     → rofi/scripts/dae.sh | rofi/scripts/sing-box.sh (Proxy 入口，由 module.sh handle_proxy 分派)
@@ -1014,6 +1037,7 @@ wallpaper.sh → source utils/monitor.sh, utils/notify.sh
 - 二维码生成器 — 无配置文件，仅环境变量: `QRCODE_DIR`(默认 `~/Pictures/QR`, 生成/打开目录), `QRCODE_ECC`(`L|M|Q|H`, 默认 `M`), `QRCODE_SCALE`(模块像素, 默认 8), `QRCODE_MARGIN`(静区模块数, 默认 4); 输出 `qr-<YYYYmmdd-HHMMSS>-<cksum>.png` (0644, 文件名不含原文)
 - media-transform — 无配置文件，仅环境变量: `MEDIA_TRANSFORM_CLIP_DIR`(剪贴板图片输出目录, 默认 `~/Pictures`) / `MEDIA_TRANSFORM_TOOL`(rofi 包装器调用的 CLI 路径) / `TERMINAL`(Yazi 选择器终端, 默认 `kitty`; `TERM` 仅终端类型不参与启动) / `XCLIP`(rofi 包装器探测剪贴板图片, 默认 `xclip`) / `XOPEN`(rofi 包装器打开转换后图片, 默认 `xdg-open`) / `MAGICK_CMD` `XCLIP_CMD`(CLI 覆盖, 测试用); 输入仅 jpg/jpeg/png/webp 或剪贴板图片/路径; 文件输入另存源目录 `<stem>-<op>.<原扩展名>` (操作后缀 flip-h/flip-v/rot90/rot180/rot270，旋转角度顺时针)，剪贴板图片改存 PNG，碰撞追加 `-2`/`-3`…，永不覆盖源文件；格式转换/压缩/裁剪/视频/批量/覆盖/其他预览方式等为 Out of Scope（rofi 包装器成功后自动 `xdg-open` 打开输出图，CLI 不打开）
 - OCR — 无配置文件，仅环境变量: `RAPIDOCR_CMD`(首选引擎, 默认 `rapidocr_onnxruntime`，PATH 缺失时回退 `$HOME/.local/bin/rapidocr_onnxruntime`; 均不可用才回退 tesseract) / `OCR_LANG`(tesseract 回退语言, 默认 `chi_sim+eng`) / `TESSERACT_CMD` `XCLIP_CMD` `MAGICK_CMD`(CLI 可执行覆盖) / `OCR_TOOL`(rofi 包装器调用的 CLI 路径) / `YAD` `XCLIP` `MAIM`(rofi 包装器工具覆盖); 输入为图片文件路径（CLI）或剪贴板图片 / `maim -s` 屏幕选区（rofi 菜单两项；但启动 OCR 时若剪贴板不含图片则跳过菜单直接进 maim 选区）；首选 RapidOCR（对紧凑/小字号中文 UI 文本准确率明显高于 tesseract，依赖 `uv tool install rapidocr-onnxruntime`），tesseract 回退经 magick 反色+灰度+1.5x+level+锐化+白边预处理（缺 magick/失败回退原图）并开 `preserve_interword_spaces=1`；识别文本经 yad 查看，可点击 `Copy text` 写剪贴板（无 yad 时自动复制）；无图/无文本用 `info-notify`，失败/缺工具用 `system-notify critical`
+- Keystroke (mechsim) — 后端配置 `~/.config/mechsim/config` (`PACK`/`VOLUME`/`NOTIFY`)，音频包目录 `/usr/share/mechsim/audio` (`MECHSIM_AUDIO_DIR` 覆盖)；rofi/scripts/mechsim.sh 环境变量覆盖: `MECHSIM_CMD`(默认 `mechsim`) / `PKEXEC`(默认 `pkexec`) / `YAD` / `YAZI_CMD` / `TERMINAL`(默认 `kitty`) / `CURL_CMD`(默认 `curl`)；子菜单 5 入口 toggle(`toggle:mechsim` 状态)/volume(yad `--scale` 滑块非实时，OK 后单次 `mechsim vol N`，取消无操作，同值跳过)/select-pack/install/remove；install 先弹输入框，接受 `mechvibes://install/mv-<32hex>` (下载 `https://mechvibes.com/api/sound-packs/<id>/download` 到临时 zip 后经 pkexec 执行 `mechsim install`，跳过名称输入并清理临时文件) 或本地 `.zip` 路径 (可选命名)，留空回退 yazi/yad 选本地 zip；install/remove 写入系统目录经 pkexec 提权；toggle/pack/volume 成功通知由 mechsim 自身发送，wrapper 仅失败发 `system-notify critical`、install/remove 成功发 `system-notify normal`、校验失败/无包/非法链接发 `info-notify low`
 - `~/.local/state/dwm/security-scan/` — 安全扫描状态 (非配置): `state`(`last_run/status/infected/findings/report`)、`latest.log` → 最新报告、`reports/scan-<ts>.log` (保留 8 份)、`lock`; 环境变量覆盖 `SECURITY_SCAN_ROOT`(默认 `$HOME`)、`SECURITY_SCAN_DB_DIR`(默认 `/var/lib/clamav`)、`SECURITY_SCAN_KEEP`(默认 8)、`SECURITY_SCAN_CLAMSCAN`/`_GETCAP`/`_SYSTEMCTL`/`_FIND`; 单元 `systemd/user/dwm-security-scan.{service,timer}` (周日 09:00, `Persistent=true`, `RandomizedDelaySec=30m`, `Nice=19`)
 - `~/.xsettingsd` — `set_gtk_theme()` 维护 `Net/ThemeName`(当前 GTK 主题) + `Net/IconThemeName` + `Gtk/CursorThemeName/Size`(源 `theme.json:<mode>.cursor`, 与 `Xcursor` 对齐, 缺失时 Firefox 回退到 `settings.ini/gsettings` 的 36), 保留其他 XSETTINGS 键, `pkill -HUP xsettingsd` 触发重载广播。**这是唯一起作用的 xsettingsd 配置**: xsettingsd 查找顺序为 `~/.xsettingsd` → `~/.config/xsettingsd/xsettingsd.conf`, 后者若存在只在前者不可读时静默生效 (历史遗留的 `dump_xsettings` 快照已移走备份)
 - `~/.gtkrc-2.0` — GTK2 持久主题/图标/光标配置, `set_gtk_theme()` 维护; 写入为无空格 `key=value` 形式, 读取侧兼容 lxappearance 的 `key = value`
