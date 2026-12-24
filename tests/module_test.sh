@@ -185,7 +185,7 @@ check "G5 分派到 rofi/scripts/media-transform.sh" '[[ "$out" == */rofi/script
 # ---------------- H: OCR 入口 ----------------
 
 out=$(run_scenario "" 'printf %s "${MODULE_LABEL[ocr]:-}"')
-check "H1 标签为 OCR" '[[ "$out" == "OCR" ]]'
+check "H1 标签为 OCR (Character Recognition)" '[[ "$out" == "OCR (Character Recognition)" ]]'
 
 out=$(run_scenario "" 'printf %s "${MODULE_ICON[ocr]:-}"')
 check "H2 图标为 󰈙" '[[ "$out" == 󰈙 ]]'
