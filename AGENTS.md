@@ -103,11 +103,11 @@ utils/shell-lib.sh — echo_note / is_float_term / init_tmux_cursor 无人调用
 
 | 函数        | 调用者                                                          |
 | ----------- | --------------------------------------------------------------- |
-| `bar_gauge()` | print_battery, print_vps_bandwidth — 状态栏通用进度条: 外框(+可选端子) + 黑色内底 + 按比例填充, 外框/填充统一按传入 `fg` 上色, 末尾 `^d^` 复位色 + `^fN^` 前移留白; 参数 `<x> <y> <w> <h> <pct> <fg> <h\|v> <advance> [nub_w]` (h 从右往左 / v 从下往上; pct 钳制 0~100, 非零比例至少 1px, 0% 不填充) |
-| `print_battery()` | dwm-status.sh panes() — acpi 读状态/电量 → 配色 (放电 <20% 红, 充电绿) → `bar_gauge 8 11 18 10 ... h 32 2` (端子宽 2) |
+| `bar_gauge()` | print_battery, print_vps_bandwidth — 状态栏通用进度条: 外框(+可选端子) + 黑色内底 + 按比例填充, 外框/端子用 `fg`、填充用 `inner_fg` (缺省同 `fg`), 末尾 `^d^` 复位色 + `^fN^` 前移留白; 参数 `<x> <y> <w> <h> <pct> <fg> <h\|v> <advance> [nub_w] [inner_fg]` (h 从右往左 / v 从下往上; pct 钳制 0~100, 非零比例至少 1px, 0% 不填充) |
+| `print_battery()` | dwm-status.sh panes() — acpi 读状态/电量 → 配色 (放电 <20% 红, 充电绿) → `bar_gauge 8 11 18 10 ... "$white" h 32 2 "$fg"` (白色外框, 状态色填充, 端子宽 2) |
 
 > mail/rss/notify/proxy/screencast/mpd/docker 的块已搬到 systray, 对应 `print_*` 删除; 状态语义见 `dwm-tray.py`。
-| `print_vps_bandwidth()` | dwm-status.sh panes() — 只读 `/tmp/dwm-status/vps-bandwidth` (`used\|limit\|percent\|ts\|stale`), 输出两行 `usage:193G` / `limit:500G` + 右侧 10×24 竖条 (余量 `100-percent`, `bar_gauge 0 4 10 24 ... v 20`, 耗尽/超额钳制为空); 配色仍按已用: ≥80% 黄 / ≥90% 红 / `stale=1` 行尾 `!`; 无缓存不输出 (block 被 dwm 丢弃)。**不联网**: 请求全在 `update_vps_bandwidth` daemon 侧 |
+| `print_vps_bandwidth()` | dwm-status.sh panes() — 只读 `/tmp/dwm-status/vps-bandwidth` (`used\|limit\|percent\|ts\|stale`), 输出两行 `usage:193G` / `limit:500G` + 右侧 10×24 竖条 (余量 `100-percent`, `bar_gauge 0 4 10 24 ... "$white" v 20 0 "$fg"`, 白色外框, 填充/文字按已用配色, 耗尽/超额钳制为空); 配色仍按已用: ≥80% 黄 / ≥90% 红 / `stale=1` 行尾 `!`; 无缓存不输出 (block 被 dwm 丢弃)。**不联网**: 请求全在 `update_vps_bandwidth` daemon 侧 |
 
 ### dwm-tray.py（systray daemon, StatusNotifierItem）
 
@@ -1082,7 +1082,7 @@ calendar-lunar|󰃚|Lunar Calendar|
 - **status writer 不再注入 pill 底色 (`^b`)**: `panes()` 原用 `new_pane()` 给每个 pane 组首 block 加 `^b$black^`, 理由是"让 pane 颜色跟随 xrdb 主题"。但 dwm 的 `SchemeStatus` bg = `col_black`, `loadxrdb()` 已用 `strncpy` **原地覆盖**为 xrdb 的 `palette.color0` (dwm.c), 且 SIGHUP restart 时 `autostart.sh` 会跑 `dwm-status.sh reboot` 让 writer 重读同一份 xrdb —— 两边同源同值, `^b` 纯属重复写入。现 `new_pane` 已删除, `panes()` 直接拼接 `${ST_*_BYTE}<text>` 且每块独占一行、按语义分组注释 (系统负载/网络/天气/音量/电源时钟; 未读/容器/录屏/代理/mpd 已搬到 systray), 行序与 dwm 绘制顺序无关, 纯为阅读; 空 block 只留 id 字节, 由 dwm 的 `bar_blocks` 丢弃 (无可见文本)。绘制顺序/分组/圆角全由 dwm `config.h` 决定, 注册了但 config 未列的块 (如当前 volume) 直接不绘制。**注意** writer 侧若给空 block 加颜色码 (如 `^c...^`) 会使其"有可见文本"而不被丢弃, 故 `weather` 仍保留 `[ -n ]` 判断。回归测试 `tests/status-panes_test.sh`
 - **热重启会固定重跑一次 interval 任务已修复 (VPS 流量/天气被限流)**: `interval_update_daemon` 原用内存变量 `last_slot` 记调度状态, 新进程从 -1 起算, 于是 dwm 每次 SIGHUP 重启 (`autostart.sh` → `dwm-status.sh reboot` → `reboot_daemon` 重建全部 daemon) 都会立刻再跑一次 `update_vps_bandwidth` (两步 HTTP) / `update_weather`; 频繁切主题/重启 dwm 就成了对厂商 API 的固定多发请求, 会触发限流甚至封控。现把上次执行时间落盘到 `$DWM_STATUS_INTERVAL_DIR/interval-<task>.last` (默认 `/tmp/dwm-status`, 测试可覆盖), 启动时读取并在「距上次不足 interval」时跳过; 时间戳在执行前写入 (执行中重启也不重发), 冷启动 (`/tmp` 已清空)、状态损坏或时间戳在未来 (时钟回退) 均 fail-open 立即执行一次。回归测试 `tests/status-interval-daemon_test.sh` (旧代码 B/C 组 FAIL)
 - `tools/calendar.sh:3` source 路径已修复为 `$(dirname "$0")/../utils/notify.sh`
-- **电池条没按比例绘制已修复**: 原填充宽 `inside_w * ((percent + 50) / 100)` 把四舍五入写进了整除 —— 外层 `(percent+50)/100` 只有 0 或 1, 表现为 <50% 全空、≥50% 直接跳到近满格; 且外框颜色靠上一 block 的 `^c` 漏色决定。现电池/额度条合并为 `bar_gauge`, 填充按 `inner * pct / 100`, 非零比例至少留 1px (低电量仍可见), 外框与填充统一按 fg 上色。回归测试 `tests/status-bar-gauge_test.sh` (几何/端子/方向/边界/调用方静态守卫)
+- **电池条没按比例绘制已修复**: 原填充宽 `inside_w * ((percent + 50) / 100)` 把四舍五入写进了整除 —— 外层 `(percent+50)/100` 只有 0 或 1, 表现为 <50% 全空、≥50% 直接跳到近满格; 且外框颜色靠上一 block 的 `^c` 漏色决定。现电池/额度条合并为 `bar_gauge`, 填充按 `inner * pct / 100`, 非零比例至少留 1px (低电量仍可见), 外框/端子与填充分色 (`fg` / 可选 `inner_fg`, 缺省同 `fg`; 两个调用方均白色外框 + 状态色填充)。回归测试 `tests/status-bar-gauge_test.sh` (几何/端子/方向/边界/调用方静态守卫)
 
 ### 通知（dunst）
 

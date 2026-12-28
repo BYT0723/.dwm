@@ -31,11 +31,13 @@ print_date() {
 }
 
 # 通用进度条: 外框(+可选端子) / 内底 / 按比例填充, 末尾 ^d^ 复位色 + ^fN^ 前移留白
-# bar_gauge <x> <y> <w> <h> <pct> <fg> <h|v> <advance> [nub_w]
+# bar_gauge <x> <y> <w> <h> <pct> <fg> <h|v> <advance> [nub_w] [inner_fg]
 #   h: 横向, 从右向左填充 (电池); v: 纵向, 从下向上填充 (VPS 余量)
+#   fg 为边框/端子色, inner_fg 为填充色 (缺省同 fg)
 #   nub_w 为端子宽度 (电池正极), 缺省无端子
 bar_gauge() {
     local x=$1 y=$2 w=$3 h=$4 pct=$5 fg=$6 axis=$7 adv=$8 nub=${9:-0}
+    local inner_fg=${10:-$fg}
     local border=1 padding=1
 
     # 超额/负值钳制, 不把矩形画出框外
@@ -64,7 +66,7 @@ bar_gauge() {
     local inner_h=$((h - 2 * border - 2 * padding))
     if ((pct > 0)); then
         local fill
-        printf '^c%s^' "$fg"
+        printf '^c%s^' "$inner_fg"
         if [[ $axis == h ]]; then
             fill=$((inner_w * pct / 100))
             ((fill < 1)) && fill=1
@@ -103,7 +105,7 @@ print_battery() {
         fg="$green"
     fi
 
-    bar_gauge 8 11 18 10 "$percent" "$fg" h 32 2
+    bar_gauge 8 11 18 10 "$percent" "$white" h 32 2 "$fg"
 }
 
 print_volume() {
@@ -331,6 +333,6 @@ print_vps_bandwidth() {
         x=4
     fi
     # 右侧 10x24 竖条: 余量 (100 - 已用%), 从下向上填充; 耗尽/超额时 bar_gauge 钳制为空
-    bar_gauge $x $y $w $h "$((100 - pct))" "$fg" v $f
+    bar_gauge $x $y $w $h "$((100 - pct))" "$white" v $f 0 "$fg"
 }
 
