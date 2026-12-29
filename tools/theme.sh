@@ -157,17 +157,38 @@ restart_snixembed() {
     # set_icon_name), 前景色只在 set_icon 时取一次, 不跟随运行时主题切换 → 切主题重启它。
     # 其余托盘程序 (nm-applet/udiskie) 的图标色来自 icon 主题, 由 set_gtk_theme
     # 广播 Net/IconThemeName 后 GTK 即时重载, 无需重启 (autostart 保持原 restart 策略)。
-    # pasystray 用的是 GtkStatusIcon, 不监听 icon 主题变化, 单独由 restart_pasystray 处理。
+    # pasystray 用的是 GtkStatusIcon, 不监听 icon 主题变化, 单独由 refresh_pasystray 处理。
     command -v snixembed >/dev/null 2>&1 && launch restart snixembed "snixembed"
     return 0
 }
 
-restart_pasystray() {
-    # pasystray (GtkStatusIcon, 非 SNI) 仅在启动/默认 sink 音量变化时调用
-    # gtk_status_icon_set_from_icon_name 重新解析图标; icon 主题/XSETTINGS 变化本身
-    # 不会触发重渲染 → 切主题后若不重启, 图标会停留在旧主题颜色。
-    # 仅用户已运行时重启, 已关闭时不替用户拉起。
-    pgrep -x pasystray >/dev/null 2>&1 && launch restart pasystray "pasystray"
+refresh_pasystray() {
+    # pasystray (GtkStatusIcon, 非 SNI) 只在默认 sink 的 PulseAudio change 事件里
+    # 重新 set_from_icon_name 按当前 icon 主题解析图标, 不监听 XSETTINGS 变化。
+    # 把默认 sink 各声道原始音量 ±1 再原样恢复: 触发 change 事件重绘, 不重启进程
+    # (避免 systray 窗口消失重建抖动), 最终逐声道恢复精确原值。
+    pgrep -x pasystray >/dev/null 2>&1 || return 0
+    command -v pactl >/dev/null 2>&1 || return 0
+    local sink
+    sink=$(pactl get-default-sink 2>/dev/null) || return 0
+    [ -n "$sink" ] || return 0
+
+    local -a vols bumped
+    local raw i
+    mapfile -t vols < <(pactl get-sink-volume "$sink" 2>/dev/null |
+        grep -oE ': [0-9]+ /' | grep -oE '[0-9]+')
+    [ "${#vols[@]}" -gt 0 ] || return 0
+    for i in "${!vols[@]}"; do
+        raw=${vols[$i]}
+        if [ "$raw" -ge 65536 ]; then
+            bumped[$i]=$((raw - 1))
+        else
+            bumped[$i]=$((raw + 1))
+        fi
+    done
+    pactl set-sink-volume "$sink" "${bumped[@]}" >/dev/null 2>&1 || return 0
+    sleep 0.15 9>&-
+    pactl set-sink-volume "$sink" "${vols[@]}" >/dev/null 2>&1 || true
     return 0
 }
 
@@ -365,7 +386,7 @@ _do_theme_change() {
     set_gtk_theme "$mode"
     set_fcitx5_theme
     restart_snixembed
-    restart_pasystray
+    refresh_pasystray
 
     [ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"
 
