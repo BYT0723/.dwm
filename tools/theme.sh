@@ -155,9 +155,19 @@ set_fcitx5_theme() {
 restart_snixembed() {
     # snixembed 用当前 GTK 主题前景色自渲染 symbolic 图标 (src/proxyicon.vala
     # set_icon_name), 前景色只在 set_icon 时取一次, 不跟随运行时主题切换 → 切主题重启它。
-    # 其余托盘程序 (nm-applet/pasystray/udiskie) 的图标色来自 icon 主题, 由 set_gtk_theme
+    # 其余托盘程序 (nm-applet/udiskie) 的图标色来自 icon 主题, 由 set_gtk_theme
     # 广播 Net/IconThemeName 后 GTK 即时重载, 无需重启 (autostart 保持原 restart 策略)。
+    # pasystray 用的是 GtkStatusIcon, 不监听 icon 主题变化, 单独由 restart_pasystray 处理。
     command -v snixembed >/dev/null 2>&1 && launch restart snixembed "snixembed"
+    return 0
+}
+
+restart_pasystray() {
+    # pasystray (GtkStatusIcon, 非 SNI) 仅在启动/默认 sink 音量变化时调用
+    # gtk_status_icon_set_from_icon_name 重新解析图标; icon 主题/XSETTINGS 变化本身
+    # 不会触发重渲染 → 切主题后若不重启, 图标会停留在旧主题颜色。
+    # 仅用户已运行时重启, 已关闭时不替用户拉起。
+    pgrep -x pasystray >/dev/null 2>&1 && launch restart pasystray "pasystray"
     return 0
 }
 
@@ -304,6 +314,17 @@ set_gtk_theme() {
         sleep 0.3
     fi
     pkill -HUP -x xsettingsd
+    # 等 xsettingsd 完成 SIGHUP 重载并广播新值, 否则紧随其后的 snixembed/pasystray
+    # 重启可能仍读到旧 XSETTINGS 的 Theme/IconThemeName 而渲染旧图标。
+    if command -v dump_xsettings >/dev/null 2>&1; then
+        local _i _xs
+        for _i in {1..20}; do
+            _xs=$(dump_xsettings 2>/dev/null || true)
+            grep -qxF "Net/ThemeName \"$theme\"" <<<"$_xs" &&
+                grep -qxF "Net/IconThemeName \"$icon_theme\"" <<<"$_xs" && break
+            sleep 0.05
+        done
+    fi
 
     # 2. portal: Firefox content 的 prefers-color-scheme 由 xdg-desktop-portal
     #    的 color-scheme 决定 (Firefox 将 default=0 硬映射为 light), 必须同步 gsettings
@@ -344,6 +365,7 @@ _do_theme_change() {
     set_gtk_theme "$mode"
     set_fcitx5_theme
     restart_snixembed
+    restart_pasystray
 
     [ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"
 

@@ -27,6 +27,22 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$T_BIN/pgrep"
 chmod +x "$T_BIN/pgrep"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$T_BIN/pkill"
 chmod +x "$T_BIN/pkill"
+DUMP_COUNT="$T_HOME/dump.count"
+export DUMP_COUNT
+export DUMP_DELAY_CALLS=0
+cat >"$T_BIN/dump_xsettings" <<'EOF'
+#!/usr/bin/env bash
+n=0
+[ -f "$DUMP_COUNT" ] && n=$(cat "$DUMP_COUNT")
+n=$((n + 1))
+echo "$n" >"$DUMP_COUNT"
+if [ "$n" -le "${DUMP_DELAY_CALLS:-0}" ]; then
+    printf '%s\n' 'Net/ThemeName "Old"' 'Net/IconThemeName "Old-Icon"'
+else
+    grep -E '^Net/(ThemeName|IconThemeName) ' "$HOME/.xsettingsd" 2>/dev/null
+fi
+EOF
+chmod +x "$T_BIN/dump_xsettings"
 export PATH="$T_BIN:$PATH"
 # grep/sed/jq/xrdb 用系统真实命令；pgrep/pkill/gsettings 已 mock
 
@@ -120,6 +136,17 @@ check "s6 gtk2 无旧值残留" '! grep -q "Old-Theme\|Another-Old\|Old-Icon" "$
 check "s6 gsettings gtk-theme 同步" 'grep -qx "set org.gnome.desktop.interface gtk-theme L-Theme" "$GSETTINGS_LOG"'
 set_gtk_theme light
 check "s6 重复 apply 不累积" '[ "$(grep -c "^gtk-theme-name" "$HOME/.gtkrc-2.0")" = "1" ]'
+
+# ---------- 场景 7: 等 xsettingsd 重载广播新值后才返回 ----------
+write_conf '{"light":{"gtk":"L-Theme","icon":"L-Icon"},"dark":{"gtk":"D-Theme","icon":"D-Icon"}}'
+reset_out
+printf '%s\n' 'Net/ThemeName "Old"' 'Net/IconThemeName "Old-Icon"' >"$HOME/.xsettingsd"
+DUMP_DELAY_CALLS=2
+: >"$DUMP_COUNT"
+set_gtk_theme light
+DUMP_DELAY_CALLS=0
+check "s7 轮询到 xsettingsd 广播新值后立即停止" '[ -s "$DUMP_COUNT" ] && [ "$(cat "$DUMP_COUNT")" = "3" ]'
+check "s7 xsettingsd 值已更新" 'grep -qx "Net/IconThemeName \"L-Icon\"" "$HOME/.xsettingsd"'
 
 rm -rf "$T_HOME"
 export HOME="$REAL_HOME"
