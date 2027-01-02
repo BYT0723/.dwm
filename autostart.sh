@@ -59,6 +59,8 @@ application_launch() {
     ((CONKY_AUTOSTART > 0)) && /bin/bash $WORK_DIR/dwm-launcher.sh conky start
     # 音频控制 (暂时先关闭，已有独立功放，不需要ee)
     launch check easyeffects "easyeffects --service-mode --hide-window"
+    # keystroke
+    command -v mechsim >/dev/null 2>&1 && mechsim on
 }
 
 keyboard_setting() {
