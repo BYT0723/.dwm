@@ -320,7 +320,8 @@ print_vps_bandwidth() {
 
     local x=0 y=4 w=10 h=24 f=20
     if [ ! -f "$HOME/.local/state/dwm/status/vpsbandwidth-collapse" ]; then
-        printf "^c$white^usage:%dG${STACKED_SPLIT}limit:%dG" "$used_g" "$limit_g"
+        local width=${#limit_g}
+        printf "^c$white^usage:%${width}dG${STACKED_SPLIT}limit:%${width}dG" "$used_g" "$limit_g"
         [[ $stale == 1 ]] && printf "!"
     else
         x=4
